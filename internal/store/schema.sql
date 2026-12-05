@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     pr_urls        TEXT NOT NULL DEFAULT 'null',
     fix_attempts   INTEGER NOT NULL DEFAULT 0,
     addendum_n     INTEGER NOT NULL DEFAULT 0,
+    pending_repos  TEXT NOT NULL DEFAULT 'null',
     run_in_flight  INTEGER NOT NULL DEFAULT 0,
     pending        TEXT NOT NULL DEFAULT 'null',
     created_at     INTEGER NOT NULL,

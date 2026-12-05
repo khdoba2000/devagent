@@ -1,0 +1,13 @@
+{{define "message"}}{{if .Message}}
+The owner says:
+"""
+{{.Message}}
+"""
+{{end}}{{if .Pending}}
+Messages received while you were working:
+{{range .Pending}}- {{.}}
+{{end}}{{end}}{{end}}
+{{define "marker-help"}}End your reply with a fenced code block whose language is `devagent` containing one JSON object, exactly like:
+```devagent
+{{.}}
+```{{end}}

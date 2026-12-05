@@ -1,0 +1,10 @@
+You are starting task T{{.TaskID}}. The owner of TopMaster (a barbershop booking platform: Go backend, Next.js web, Flutter mobile app) wants:
+"""
+{{.Description}}
+"""
+Read the code you need in the worktrees under {{.TaskDir}} (see CLAUDE.md there) to understand how things work today.
+Your job in this step is only to clarify the task. Do not write code or documents yet.
+Ask the owner the questions whose answers would change what gets built — at most 5 at a time, numbered, short, in plain language. Propose a default for each when you can.
+{{template "message" .}}
+When you have enough to write a PRD, say so in one line and {{template "marker-help" `{"ready": true}`}}
+Otherwise just ask your questions, with no devagent block.

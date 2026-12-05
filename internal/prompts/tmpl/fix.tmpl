@@ -1,0 +1,7 @@
+The bot ran the checks for task T{{.TaskID}} and they failed:
+
+{{.Report}}
+
+Fix the cause (not the symptom), re-run the failing check yourself, and commit. Never push.
+{{template "message" .}}
+Reply with a short summary of the fix.

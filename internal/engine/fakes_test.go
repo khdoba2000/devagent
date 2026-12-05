@@ -1,0 +1,231 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gitlab.com/barbertop/devagent/internal/claude"
+	"gitlab.com/barbertop/devagent/internal/config"
+	"gitlab.com/barbertop/devagent/internal/store"
+	"gitlab.com/barbertop/devagent/internal/task"
+)
+
+const fence = "```"
+
+func mark(json string) string { return "\n" + fence + "devagent\n" + json + "\n" + fence + "\n" }
+
+// step is one scripted agent run.
+type step struct {
+	text  string
+	write map[string]string // files to create in the task dir
+	block chan struct{}     // wait for this (or ctx cancel) before returning
+	err   bool
+}
+
+type fakeClaude struct {
+	mu      sync.Mutex
+	script  []step
+	specs   []claude.RunSpec
+	started chan claude.RunSpec
+}
+
+func (f *fakeClaude) Run(ctx context.Context, spec claude.RunSpec, p claude.Progress) (claude.Result, error) {
+	f.mu.Lock()
+	i := len(f.specs)
+	f.specs = append(f.specs, spec)
+	s := step{text: "ok"}
+	if i < len(f.script) {
+		s = f.script[i]
+	}
+	f.mu.Unlock()
+	if f.started != nil {
+		f.started <- spec
+	}
+	if p != nil {
+		p("Read something")
+	}
+	if s.block != nil {
+		select {
+		case <-s.block:
+		case <-ctx.Done():
+			return claude.Result{SessionID: spec.SessionID, IsError: true, Reason: "cancelled"}, nil
+		}
+	}
+	for name, body := range s.write {
+		os.WriteFile(filepath.Join(spec.Dir, name), []byte(body), 0o644)
+	}
+	return claude.Result{SessionID: spec.SessionID, Text: s.text, IsError: s.err}, nil
+}
+
+func (f *fakeClaude) all() []claude.RunSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]claude.RunSpec(nil), f.specs...)
+}
+
+type sent struct {
+	thread int
+	text   string
+}
+
+type fakeNotify struct {
+	mu     sync.Mutex
+	topics []string
+	sends  []sent
+	files  []string
+}
+
+func (n *fakeNotify) CreateTopic(_ context.Context, name string) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.topics = append(n.topics, name)
+	return 100 + len(n.topics), nil
+}
+
+func (n *fakeNotify) Send(_ context.Context, thread int, text string) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.sends = append(n.sends, sent{thread, text})
+	return len(n.sends), nil
+}
+
+func (n *fakeNotify) Edit(context.Context, int, int, string) error { return nil }
+
+func (n *fakeNotify) SendFile(_ context.Context, thread int, path, caption string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.files = append(n.files, filepath.Base(path))
+	return nil
+}
+
+// said reports whether any message in thread contains s.
+func (n *fakeNotify) said(thread int, s string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, m := range n.sends {
+		if m.thread == thread && strings.Contains(m.text, s) {
+			return true
+		}
+	}
+	return false
+}
+
+type fakeWS struct {
+	mu       sync.Mutex
+	root     string
+	calls    []string
+	checks   []bool // scripted Check results, in order; default pass
+	nChecked int
+}
+
+func (w *fakeWS) log(s string) { w.mu.Lock(); w.calls = append(w.calls, s); w.mu.Unlock() }
+
+func (w *fakeWS) TaskDir(id int64) string { return filepath.Join(w.root, fmt.Sprintf("T%d", id)) }
+func (w *fakeWS) Prepare(_ context.Context, id int64, branch string, keys []string) error {
+	w.log(fmt.Sprintf("prepare %s %s", branch, strings.Join(keys, ",")))
+	return os.MkdirAll(w.TaskDir(id), 0o755)
+}
+func (w *fakeWS) Setup(_ context.Context, id int64, key string) error {
+	w.log("setup " + key)
+	return nil
+}
+func (w *fakeWS) Check(_ context.Context, id int64, keys []string) (bool, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ok := true
+	if w.nChecked < len(w.checks) {
+		ok = w.checks[w.nChecked]
+	}
+	w.nChecked++
+	w.calls = append(w.calls, "check "+strings.Join(keys, ","))
+	if ok {
+		return true, ""
+	}
+	return false, "## web: `npm run lint` failed\nLINT-ERROR-42"
+}
+func (w *fakeWS) CommitAll(_ context.Context, id int64, key, msg string) error {
+	w.log("commit " + key)
+	return nil
+}
+func (w *fakeWS) Remove(_ context.Context, id int64) error {
+	w.log(fmt.Sprintf("remove T%d", id))
+	return nil
+}
+func (w *fakeWS) has(prefix string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, c := range w.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+type fakePub struct {
+	mu     sync.Mutex
+	pushed []string
+	opened []string
+	closed map[string]bool // url → closed
+}
+
+func (p *fakePub) Push(_ context.Context, wt, branch string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pushed = append(p.pushed, filepath.Base(wt))
+	return nil
+}
+func (p *fakePub) Open(_ context.Context, repo config.Repo, wt, branch, title, body string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.opened = append(p.opened, repo.Key)
+	return "https://example/" + repo.Key + "/1", nil
+}
+func (p *fakePub) Closed(_ context.Context, repo config.Repo, url string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed[url], nil
+}
+
+type harness struct {
+	e  *Engine
+	c  *fakeClaude
+	n  *fakeNotify
+	ws *fakeWS
+	p  *fakePub
+	st *store.Store
+}
+
+func newHarness(t *testing.T, script ...step) *harness {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := &harness{c: &fakeClaude{script: script}, n: &fakeNotify{}, ws: &fakeWS{root: t.TempDir()}, p: &fakePub{closed: map[string]bool{}}, st: st}
+	cfg := config.Config{
+		Repos:  []config.Repo{{Key: "backend", Base: "staging", Host: "gitlab"}, {Key: "web", Base: "main", Host: "github"}, {Key: "mobile", Base: "main", Host: "github"}},
+		Limits: config.Limits{MaxConcurrent: 2, DocTimeout: time.Minute, ImplTimeout: time.Minute, DocTurns: 10, ImplTurns: 10, FixAttempts: 3},
+	}
+	n := 0
+	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, Cfg: cfg,
+		NewID: func() string { n++; return fmt.Sprintf("sess-%d", n) }})
+	return h
+}
+
+func (h *harness) task(t *testing.T, thread int) task.Task {
+	t.Helper()
+	x, err := h.st.ByThread(thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}

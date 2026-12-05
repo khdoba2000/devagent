@@ -1,0 +1,6 @@
+The merge/pull requests for task T{{.TaskID}} are open and the owner asked for a change.
+{{template "message" .}}
+Decide first:
+- If the change stays within the repositories already in this task ({{join .Repos ", "}}) and does not change the API contract between backend, web and mobile, make it now in those worktrees, run their checks and commit. Never push. Reply with a short summary.
+- If it needs another repository, or changes the API contract, do not edit code. Write {{.TaskDir}}/spec-addendum-{{inc .AddendumN}}.md describing the change, reply with a short summary and {{template "marker-help" `{"addendum": "spec-addendum-N.md", "affected_repos": ["backend", "web"], "api_change": true}`}}
+Use the real file name, list every repository the task will touch after the addendum, and set "api_change" honestly.

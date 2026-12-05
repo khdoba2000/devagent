@@ -44,6 +44,7 @@ type Task struct {
 	PRURLs        map[string]string // repo key → MR/PR URL
 	FixAttempts   int
 	AddendumN     int
+	PendingRepos  []string // repos an addendum adds; applied when it is approved
 	RunInFlight   bool
 	Pending       []string // owner messages received during a run
 	CreatedAt     time.Time

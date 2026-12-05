@@ -1,0 +1,611 @@
+// Package engine drives tasks through their phases: it runs the agent, posts documents,
+// enforces the approval gates, runs checks and publishes branches.
+package engine
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"gitlab.com/barbertop/devagent/internal/claude"
+	"gitlab.com/barbertop/devagent/internal/config"
+	"gitlab.com/barbertop/devagent/internal/marker"
+	"gitlab.com/barbertop/devagent/internal/perms"
+	"gitlab.com/barbertop/devagent/internal/prompts"
+	"gitlab.com/barbertop/devagent/internal/store"
+	"gitlab.com/barbertop/devagent/internal/task"
+	"gitlab.com/barbertop/devagent/internal/workspace"
+)
+
+// Notifier is the chat side (Telegram).
+type Notifier interface {
+	CreateTopic(ctx context.Context, name string) (threadID int, err error)
+	Send(ctx context.Context, threadID int, text string) (msgID int, err error)
+	Edit(ctx context.Context, threadID, msgID int, text string) error
+	SendFile(ctx context.Context, threadID int, path, caption string) error
+}
+
+// Workspace manages task dirs and worktrees (see package workspace).
+type Workspace interface {
+	TaskDir(id int64) string
+	Prepare(ctx context.Context, id int64, branch string, keys []string) error
+	Setup(ctx context.Context, id int64, key string) error
+	Check(ctx context.Context, id int64, keys []string) (bool, string)
+	CommitAll(ctx context.Context, id int64, key, msg string) error
+	Remove(ctx context.Context, id int64) error
+}
+
+// Publisher pushes branches and manages MRs/PRs (see package publish).
+type Publisher interface {
+	Push(ctx context.Context, worktree, branch string) error
+	Open(ctx context.Context, repo config.Repo, worktree, branch, title, body string) (string, error)
+	Closed(ctx context.Context, repo config.Repo, url string) (bool, error)
+}
+
+// Deps are the engine's collaborators.
+type Deps struct {
+	Store  *store.Store
+	Claude claude.Runner
+	WS     Workspace
+	Pub    Publisher
+	Notify Notifier
+	Cfg    config.Config
+	NewID  func() string // new Claude session ids; defaults to random UUIDs
+}
+
+// Owner-facing texts.
+const (
+	MsgNothingToApprove = "Nothing is waiting for approval."
+	MsgQueuedMessage    = "Got it. I'll pass this on when the current step finishes."
+	MsgClosed           = "This task is closed. Start a new one with /new in General."
+	MsgNoTask           = "There's no task in this topic. Start one with /new in General."
+	msgApproveHint      = "Reply `approve`, or tell me what to change."
+)
+
+// Engine is safe for concurrent use. All task reads-modify-writes happen under mu;
+// agent runs, checks and pushes happen outside it.
+type Engine struct {
+	d       Deps
+	mu      sync.Mutex
+	sem     chan struct{}
+	cancels map[int64]context.CancelFunc
+	wg      sync.WaitGroup
+	base    context.Context
+	stop    context.CancelFunc
+}
+
+// New returns an Engine.
+func New(d Deps) *Engine {
+	if d.NewID == nil {
+		d.NewID = newUUID
+	}
+	n := d.Cfg.Limits.MaxConcurrent
+	if n < 1 {
+		n = 1
+	}
+	base, stop := context.WithCancel(context.Background())
+	return &Engine{d: d, sem: make(chan struct{}, n), cancels: map[int64]context.CancelFunc{}, base: base, stop: stop}
+}
+
+// Wait blocks until no background work is running.
+func (e *Engine) Wait() { e.wg.Wait() }
+
+// Shutdown kills running agents without recording their outcome, so they resume on the next start.
+func (e *Engine) Shutdown() {
+	e.stop()
+	e.wg.Wait()
+}
+
+// NewTask creates a task and its topic and starts clarifying it.
+func (e *Engine) NewTask(ctx context.Context, description string) (task.Task, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	title := firstLine(description, 40)
+	t := task.Task{Title: title, Description: description, Phase: task.Clarify, SessionID: e.d.NewID()}
+	if err := e.d.Store.Create(&t); err != nil {
+		return t, err
+	}
+	th, err := e.d.Notify.CreateTopic(ctx, fmt.Sprintf("T%d %s", t.ID, title))
+	if err != nil {
+		return t, fmt.Errorf("create topic: %w", err)
+	}
+	t.ThreadID = th
+	t.Branch = fmt.Sprintf("agent/T%d-%s", t.ID, task.Slug(title))
+	_ = e.d.Store.LogMessage(t.ID, "owner", description)
+	e.launch(&t, run{name: "clarify", fresh: true})
+	return t, nil
+}
+
+// OnMessage handles a text the owner sent in a task's topic.
+func (e *Engine) OnMessage(ctx context.Context, threadID int, text string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, err := e.d.Store.ByThread(threadID)
+	if errors.Is(err, store.ErrNotFound) {
+		e.send(threadID, MsgNoTask)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_ = e.d.Store.LogMessage(t.ID, "owner", text)
+	switch {
+	case t.Phase.Terminal():
+		e.send(threadID, MsgClosed)
+	case task.IsApprove(text):
+		if !t.Phase.AtGate() {
+			e.send(threadID, MsgNothingToApprove)
+			return nil
+		}
+		e.apply(&t, task.Event{Kind: task.EvApprove}, info{})
+	case t.RunInFlight || t.Phase == task.Checking || t.Phase == task.Pushing:
+		t.Pending = append(t.Pending, text)
+		if err := e.d.Store.Save(t); err != nil {
+			return err
+		}
+		e.send(threadID, MsgQueuedMessage)
+	default:
+		e.apply(&t, task.Event{Kind: task.EvUserMessage}, info{text: text})
+	}
+	return nil
+}
+
+// Cancel stops a task. Its branches stay; its worktrees are removed.
+func (e *Engine) Cancel(ctx context.Context, threadID int) error {
+	return e.command(threadID, task.EvCancel)
+}
+
+// MarkDone closes a task in review.
+func (e *Engine) MarkDone(ctx context.Context, threadID int) error {
+	return e.command(threadID, task.EvDone)
+}
+
+func (e *Engine) command(threadID int, kind task.EventKind) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, err := e.d.Store.ByThread(threadID)
+	if errors.Is(err, store.ErrNotFound) {
+		e.send(threadID, MsgNoTask)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, _, err := task.Next(t, task.Event{Kind: kind}, e.d.Cfg.Limits.FixAttempts); err != nil {
+		e.send(threadID, fmt.Sprintf("Can't do that while the task is %s.", t.Phase))
+		return nil
+	}
+	e.apply(&t, task.Event{Kind: kind}, info{})
+	return nil
+}
+
+// Status describes one task (threadID != 0) or every active task.
+func (e *Engine) Status(ctx context.Context, threadID int) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if threadID != 0 {
+		t, err := e.d.Store.ByThread(threadID)
+		if errors.Is(err, store.ErrNotFound) {
+			return MsgNoTask, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return statusLine(t), nil
+	}
+	ts, err := e.d.Store.Active()
+	if err != nil {
+		return "", err
+	}
+	if len(ts) == 0 {
+		return "No active tasks.", nil
+	}
+	var lines []string
+	for _, t := range ts {
+		lines = append(lines, statusLine(t))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func statusLine(t task.Task) string {
+	s := fmt.Sprintf("T%d %s: %s", t.ID, t.Title, t.Phase)
+	if t.RunInFlight {
+		s += " (agent working)"
+	}
+	if len(t.AffectedRepos) > 0 {
+		s += " [" + strings.Join(t.AffectedRepos, ", ") + "]"
+	}
+	for _, k := range sortedKeys(t.PRURLs) {
+		s += "\n  " + k + ": " + t.PRURLs[k]
+	}
+	return s
+}
+
+// info carries the details of an event that the state machine does not need.
+type info struct {
+	text    string // owner message or agent reply
+	report  string // check report
+	reason  string // why something failed
+	docPath string // document to post
+}
+
+// run is one agent run to launch.
+type run struct {
+	name  string
+	data  prompts.Data
+	fresh bool // first run of the session
+	setup bool // run repo setup before the agent
+}
+
+// apply feeds ev to the state machine, saves the task and performs the action. Caller holds mu.
+func (e *Engine) apply(t *task.Task, ev task.Event, in info) {
+	from := t.Phase
+	next, act, err := task.Next(*t, ev, e.d.Cfg.Limits.FixAttempts)
+	if err != nil {
+		e.send(t.ThreadID, fmt.Sprintf("Can't do that while the task is %s.", t.Phase))
+		return
+	}
+	t.Phase = next
+	switch {
+	case next == task.Failed:
+		t.FailedFrom = from
+	case from == task.SpecDraft && next == task.AwaitSpec:
+		t.AffectedRepos = ev.Marker.AffectedRepos
+	case from == task.Revising && next == task.AwaitAddendum:
+		t.PendingRepos = union(t.AffectedRepos, ev.Marker.AffectedRepos)
+		t.AddendumN++
+	case from == task.AwaitAddendum && next == task.Implementing:
+		t.AffectedRepos, t.PendingRepos = t.PendingRepos, nil
+	case from == task.Checking && next == task.Implementing:
+		t.FixAttempts++
+	case from == task.Checking && next == task.Pushing:
+		t.FixAttempts = 0
+	}
+	if err := e.d.Store.Save(*t); err != nil {
+		e.send(t.ThreadID, "Couldn't save the task: "+err.Error())
+		return
+	}
+
+	switch act {
+	case task.ActRun:
+		e.startPhase(t, from, ev, in)
+	case task.ActRunChecks:
+		e.goChecks(t.ID)
+	case task.ActPush:
+		e.goPush(t.ID)
+	case task.ActPostDoc:
+		e.postDoc(t, in)
+	case task.ActNotify:
+		e.notify(t, in)
+	case task.ActCleanup:
+		if cancel, ok := e.cancels[t.ID]; ok {
+			cancel() // the run's goroutine cleans up when it sees the terminal phase
+		} else {
+			e.goCleanup(*t)
+		}
+	}
+	e.drainPending(t)
+}
+
+// startPhase begins the work of the phase the task just entered with ActRun.
+func (e *Engine) startPhase(t *task.Task, from task.Phase, ev task.Event, in info) {
+	switch t.Phase {
+	case task.Checking: // resumed after a failure
+		e.goChecks(t.ID)
+		return
+	case task.Pushing:
+		e.goPush(t.ID)
+		return
+	}
+	r := run{data: prompts.Data{Message: in.text}}
+	switch {
+	case from == task.Failed:
+		r.name = "interrupted"
+	case t.Phase == task.Clarify:
+		r.name = "clarify"
+	case t.Phase == task.PRDDraft:
+		r.name = "prd"
+	case t.Phase == task.SpecDraft:
+		r.name = "spec"
+	case t.Phase == task.Implementing && from == task.Checking:
+		r.name, r.data.Report = "fix", in.report
+	case t.Phase == task.Implementing:
+		r.name, r.setup = "implement", true
+		if from == task.AwaitAddendum {
+			r.data.Addendum = addendumName(t.AddendumN)
+		}
+	case t.Phase == task.Revising:
+		r.name = "revise"
+	}
+	e.launch(t, r)
+}
+
+// drainPending turns messages queued during a run into a normal message once the task is idle.
+func (e *Engine) drainPending(t *task.Task) {
+	if len(t.Pending) == 0 || t.RunInFlight || t.Phase.Terminal() {
+		return
+	}
+	switch t.Phase {
+	case task.Clarify, task.AwaitPRD, task.AwaitSpec, task.AwaitAddendum, task.Review, task.Failed:
+	default:
+		return
+	}
+	text := strings.Join(t.Pending, "\n\n")
+	t.Pending = nil
+	e.apply(t, task.Event{Kind: task.EvUserMessage}, info{text: text})
+}
+
+// launch marks the task as running and starts the agent in the background. Caller holds mu.
+func (e *Engine) launch(t *task.Task, r run) {
+	r.data.TaskID, r.data.Title, r.data.Description = t.ID, t.Title, t.Description
+	r.data.TaskDir = e.d.WS.TaskDir(t.ID)
+	r.data.Repos, r.data.AddendumN = t.AffectedRepos, t.AddendumN
+	r.data.Pending, t.Pending = t.Pending, nil
+	t.RunInFlight = true
+	if err := e.d.Store.Save(*t); err != nil {
+		t.RunInFlight = false
+		e.send(t.ThreadID, "Couldn't save the task: "+err.Error())
+		return
+	}
+	snapshot := *t
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		res := e.runAgent(snapshot, r)
+		e.finishRun(snapshot.ID, res)
+	}()
+}
+
+func (e *Engine) runAgent(t task.Task, r run) claude.Result {
+	select {
+	case e.sem <- struct{}{}:
+	default:
+		e.send(t.ThreadID, fmt.Sprintf("Queued: %d tasks are already running.", cap(e.sem)))
+		select {
+		case e.sem <- struct{}{}:
+		case <-e.base.Done():
+			return claude.Result{IsError: true, Reason: "shutdown"}
+		}
+	}
+	defer func() { <-e.sem }()
+
+	ctx, cancel := context.WithCancel(e.base)
+	defer cancel()
+	e.mu.Lock()
+	e.cancels[t.ID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.cancels, t.ID)
+		e.mu.Unlock()
+	}()
+
+	dir := e.d.WS.TaskDir(t.ID)
+	if err := e.d.WS.Prepare(ctx, t.ID, t.Branch, e.repoKeys()); err != nil {
+		return claude.Result{IsError: true, Text: "preparing worktrees: " + err.Error()}
+	}
+	if err := workspace.WriteClaudeMD(dir, e.d.Cfg.Repos); err != nil {
+		return claude.Result{IsError: true, Text: "writing CLAUDE.md: " + err.Error()}
+	}
+	if r.setup {
+		for _, k := range t.AffectedRepos {
+			if err := e.d.WS.Setup(ctx, t.ID, k); err != nil {
+				return claude.Result{IsError: true, Text: "setting up " + k + ": " + err.Error()}
+			}
+		}
+	}
+	prompt, err := prompts.Render(r.name, r.data)
+	if err != nil {
+		return claude.Result{IsError: true, Text: err.Error()}
+	}
+	timeout, turns := e.d.Cfg.Limits.DocTimeout, e.d.Cfg.Limits.DocTurns
+	if t.Phase == task.Implementing || t.Phase == task.Revising {
+		timeout, turns = e.d.Cfg.Limits.ImplTimeout, e.d.Cfg.Limits.ImplTurns
+	}
+	spec := claude.RunSpec{
+		Dir: dir, Prompt: prompt, SessionID: t.SessionID, Resume: !r.fresh,
+		Perms: perms.For(t.Phase, dir, t.AffectedRepos), Timeout: timeout, MaxTurns: turns,
+	}
+	progress := e.progress(ctx, t)
+	res, err := e.d.Claude.Run(ctx, spec, progress)
+	if err == nil && spec.Resume && res.IsError && strings.Contains(res.Text, "No conversation found") {
+		// The session never got created (e.g. the first run was killed early): start it now.
+		spec.Resume = false
+		res, err = e.d.Claude.Run(ctx, spec, progress)
+	}
+	if err != nil {
+		return claude.Result{IsError: true, Text: err.Error()}
+	}
+	return res
+}
+
+// progress keeps one message per run updated with the agent's latest action, at most every 3s.
+func (e *Engine) progress(ctx context.Context, t task.Task) claude.Progress {
+	msgID, _ := e.d.Notify.Send(ctx, t.ThreadID, fmt.Sprintf("Working (%s)…", t.Phase))
+	var last time.Time
+	return func(line string) {
+		if msgID == 0 || time.Since(last) < 3*time.Second {
+			return
+		}
+		last = time.Now()
+		_ = e.d.Notify.Edit(ctx, t.ThreadID, msgID, fmt.Sprintf("Working (%s)… %s", t.Phase, line))
+	}
+}
+
+// finishRun records the outcome of an agent run.
+func (e *Engine) finishRun(id int64, res claude.Result) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.base.Err() != nil {
+		return // shutting down: leave RunInFlight set so the run resumes on next start
+	}
+	t, err := e.d.Store.Get(id)
+	if err != nil {
+		return
+	}
+	t.RunInFlight = false
+	if t.Phase.Terminal() { // cancelled while running
+		_ = e.d.Store.Save(t)
+		e.goCleanup(t)
+		return
+	}
+	_ = e.d.Store.LogMessage(t.ID, "agent", res.Text)
+	dir := e.d.WS.TaskDir(t.ID)
+	in := info{text: stripMarkers(res.Text)}
+	if res.IsError {
+		in.reason = res.Text
+		e.apply(&t, task.Event{Kind: task.EvError}, in)
+		return
+	}
+	m, perr := marker.Parse(res.Text)
+	if perr != nil {
+		in.reason = perr.Error()
+		e.apply(&t, task.Event{Kind: task.EvError}, in)
+		return
+	}
+	ev := task.Event{Kind: task.EvRunDone, Marker: m}
+	switch t.Phase {
+	case task.PRDDraft:
+		in.docPath = filepath.Join(dir, "prd.md")
+		ev.DocExists = exists(in.docPath)
+		in.reason = "the agent finished without writing prd.md"
+	case task.SpecDraft:
+		in.docPath = filepath.Join(dir, "spec.md")
+		ev.DocExists = exists(in.docPath)
+		in.reason = "the agent finished without writing spec.md or listing the affected repos"
+	case task.Revising:
+		if m != nil && m.Addendum != "" {
+			in.docPath = filepath.Join(dir, filepath.Base(m.Addendum))
+			if !exists(in.docPath) {
+				in.reason = "the agent announced " + m.Addendum + " but did not write it"
+				e.apply(&t, task.Event{Kind: task.EvError}, in)
+				return
+			}
+			ev.NewRepos = len(union(t.AffectedRepos, m.AffectedRepos)) > len(t.AffectedRepos)
+		}
+	}
+	e.apply(&t, ev, in)
+}
+
+// postDoc sends the phase's document and the agent's summary. Caller holds mu.
+func (e *Engine) postDoc(t *task.Task, in info) {
+	path := in.docPath
+	if path == "" {
+		return
+	}
+	_ = e.d.Notify.SendFile(e.base, t.ThreadID, path, filepath.Base(path))
+	e.send(t.ThreadID, strings.TrimSpace(in.text)+"\n\n"+msgApproveHint)
+}
+
+// notify tells the owner about the phase the task just entered. Caller holds mu.
+func (e *Engine) notify(t *task.Task, in info) {
+	switch t.Phase {
+	case task.Clarify:
+		e.send(t.ThreadID, in.text)
+	case task.Failed:
+		msg := "Stopped: " + in.reason
+		if in.report != "" {
+			msg += "\n\n" + in.report
+		}
+		e.send(t.ThreadID, msg+"\n\nSend a message to retry this step, or /cancel.")
+	case task.Review:
+		var b strings.Builder
+		b.WriteString("Ready for review:\n")
+		for _, k := range sortedKeys(t.PRURLs) {
+			fmt.Fprintf(&b, "- %s: %s\n", k, t.PRURLs[k])
+		}
+		b.WriteString("\nReply here to request changes, or /done when finished.")
+		e.send(t.ThreadID, b.String())
+	}
+}
+
+func (e *Engine) goChecks(id int64)     { e.send(e.threadOf(id), "Checks are not implemented yet.") }
+func (e *Engine) goPush(id int64)       {}
+func (e *Engine) goCleanup(t task.Task) {}
+
+func (e *Engine) threadOf(id int64) int {
+	t, err := e.d.Store.Get(id)
+	if err != nil {
+		return 0
+	}
+	return t.ThreadID
+}
+
+func (e *Engine) send(threadID int, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	_, _ = e.d.Notify.Send(e.base, threadID, text)
+}
+
+func (e *Engine) repoKeys() []string {
+	var ks []string
+	for _, r := range e.d.Cfg.Repos {
+		ks = append(ks, r.Key)
+	}
+	return ks
+}
+
+func addendumName(n int) string { return fmt.Sprintf("spec-addendum-%d.md", n) }
+
+var markerRe = regexp.MustCompile("(?s)```devagent[ \t]*\n.*?```")
+
+func stripMarkers(s string) string { return strings.TrimSpace(markerRe.ReplaceAllString(s, "")) }
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func union(a, b []string) []string {
+	out := append([]string(nil), a...)
+	for _, x := range b {
+		if !contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys(m map[string]string) []string {
+	var ks []string
+	for _, k := range []string{"backend", "web", "mobile"} {
+		if _, ok := m[k]; ok {
+			ks = append(ks, k)
+		}
+	}
+	return ks
+}
+
+func firstLine(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > max {
+		s = strings.TrimSpace(string(r[:max])) + "…"
+	}
+	return s
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

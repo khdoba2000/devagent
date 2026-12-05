@@ -25,9 +25,10 @@ func TestRoundTrip(t *testing.T) {
 	in := task.Task{
 		ThreadID: 55, Title: "t", Description: "d", Phase: task.Review, FailedFrom: task.PRDDraft,
 		SessionID: "sid", AffectedRepos: []string{"backend", "mobile"}, Branch: "agent/T1-x",
-		PRURLs: map[string]string{"backend": "https://gl/mr/1"}, FixAttempts: 2, AddendumN: 1,
+		PRURLs: map[string]string{"backend": "https://gl/mr/1"}, FixAttempts: 2, AddendumN: 1, PendingRepos: []string{"web"},
 		RunInFlight: true, Pending: []string{"also x"},
 	}
+	want := in
 	if err := s.Create(&in); err != nil {
 		t.Fatal(err)
 	}
@@ -41,9 +42,9 @@ func TestRoundTrip(t *testing.T) {
 	if got.CreatedAt.IsZero() || got.UpdatedAt.IsZero() {
 		t.Fatal("times not set")
 	}
-	in.CreatedAt, in.UpdatedAt = got.CreatedAt, got.UpdatedAt
-	if !reflect.DeepEqual(got, in) {
-		t.Fatalf("got %+v\nwant %+v", got, in)
+	want.ID, want.CreatedAt, want.UpdatedAt = in.ID, got.CreatedAt, got.UpdatedAt
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
 	got.Phase = task.Done
 	got.Pending = nil

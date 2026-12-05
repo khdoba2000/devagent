@@ -1,0 +1,5 @@
+The owner approved {{if .Addendum}}{{.TaskDir}}/{{.Addendum}} (an addendum to spec.md){{else}}spec.md{{end}}. Implement task T{{.TaskID}} now, following {{.TaskDir}}/spec.md{{if .Addendum}} and {{.Addendum}}{{end}}.
+Work only in these worktrees: {{range .Repos}}{{$.TaskDir}}/{{.}}/ {{end}}— each is already on the task branch. Follow each repository's CLAUDE.md, write tests where the repository has them, and run its checks (backend: make unit-tests; web: npm run lint, npm run test -- --run, npm run build; mobile: fvm flutter analyze, and make build_runner after changing models, freezed classes, injectable classes or Chopper endpoints).
+Commit your work in each worktree with git add and git commit. You must never push, merge, switch branches or open merge/pull requests — the bot does that after its own checks pass.
+{{template "message" .}}
+When done, reply with a short summary of what changed per repository.

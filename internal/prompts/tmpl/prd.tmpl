@@ -1,0 +1,4 @@
+Write the PRD for task T{{.TaskID}} to {{.TaskDir}}/prd.md{{if .Message}}, revising the existing one according to the owner's feedback below{{end}}.
+Sections: Problem, Users, Scope, Non-goals, acceptance criteria (as a checklist). Keep it short and concrete; product language, no implementation detail.
+{{template "message" .}}
+Then reply with a summary of at most 10 lines.
