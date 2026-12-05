@@ -17,7 +17,7 @@ claude -p <prompt> --output-format stream-json --verbose \
 
 ## Permissions (with `--permission-mode dontAsk`)
 
-- An Edit rule covers both Write and Edit: `Edit(//<absolute path>/*.md)` (`//` + absolute path). `*` = one level, `**` = recursive.
+- An Edit rule covers both Write and Edit. Verified form: `Edit(//` + absolute path + `/*.md)`, so the rule starts `Edit(///Users/...`. `*` matches one level and `**` matches recursively.
 - Anything not allowed is denied, **except** dontAsk still lets read-only Bash like `echo hi` run. So the docs phases must pass `--disallowedTools Bash`, which removes the Bash tool entirely.
 - `Bash(git commit:*)` allows `git add -A && git commit -m t` when both parts are allowed. `ls /`, `rm`, `git push`, `git checkout`, `gh` were denied with the implementing-style rules.
 - Denials are listed in the `result` event's `permission_denials`: `[{tool_name, tool_use_id, tool_input}]`.
