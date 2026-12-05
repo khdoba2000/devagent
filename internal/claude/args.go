@@ -19,6 +19,7 @@ type RunSpec struct {
 	Perms     Perms
 	Timeout   time.Duration
 	MaxTurns  int
+	OnStart   func(pid int) // called once the process (and its process group) exists
 }
 
 // BuildArgs returns the CLI arguments for spec. The prompt comes first so variadic

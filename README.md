@@ -23,6 +23,8 @@ Design: `docs/superpowers/specs/2026-12-05-devagent-design.md`. CLI details: `do
 make run     # builds, then runs under caffeinate so the Mac doesn't idle-sleep mid-task
 ```
 
+Only one instance runs per data dir (lock file). Closing the terminal (SIGHUP) stops it cleanly.
+If it crashes, the next start kills any claude it left running before resuming.
 Run it only when you want. Messages sent while it is off are picked up at start (Telegram keeps them for 24 hours).
 A step that was cut off resumes on the next start.
 
@@ -40,6 +42,9 @@ A step that was cut off resumes on the next start.
 - Agent runs are sealed. They ignore your user Claude settings and have no MCP servers. Only the superpowers plugin is loaded.
   Re-verify with `scripts/probe.sh <superpowers dir>` after Claude Code updates.
 - Each stage limits the agent's tools (`internal/perms`). While drafting documents it can only write `*.md` in the task folder.
-  While implementing it can only edit the affected repos' worktrees and can never run `git push`, `gh` or `glab`.
+  While implementing, its edit tools reach only the affected repos' worktrees, and the commands `git push`, `gh` and `glab` are denied.
+- This is not a sandbox. While implementing, the agent may run `go`, `make`, `npm` and `npx`, which can execute arbitrary code.
+  As a backstop, the agent's environment points `origin`'s push URL at nowhere and drops `SSH_AUTH_SOCK`, `GH_TOKEN` and `GITLAB_TOKEN`.
+  **Protect `staging` and `main` on GitLab and GitHub** so a push can never land there directly.
 - Work happens in git worktrees under `~/.devagent/tasks/T<n>/`. Your normal checkouts are never switched or modified.
 - Only your Telegram user, in the configured group, is served.

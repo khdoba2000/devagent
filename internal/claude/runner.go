@@ -39,6 +39,9 @@ func (c *CLI) Run(ctx context.Context, spec RunSpec, onProgress Progress) (Resul
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start claude: %w", err)
 	}
+	if spec.OnStart != nil {
+		spec.OnStart(cmd.Process.Pid)
+	}
 
 	var (
 		once   sync.Once
@@ -76,14 +79,33 @@ func (c *CLI) Run(ctx context.Context, spec RunSpec, onProgress Progress) (Resul
 	return res, nil
 }
 
-// childEnv is the bot's environment minus its own secrets.
+// Variables the agent never gets: the bot's token, and credentials it could push or call APIs with.
+var hiddenEnv = []string{"TELEGRAM_BOT_TOKEN", "SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN", "GLAB_TOKEN"}
+
+// childEnv is the bot's environment minus secrets, plus a backstop that makes `git push`
+// to origin fail even if the agent reaches git through a tool its permissions allow (go run, make, npm).
+// The bot's own pushes use its normal environment.
 func childEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "TELEGRAM_BOT_TOKEN=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if contains(hiddenEnv, name) || strings.HasPrefix(name, "GIT_CONFIG_") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	return env
+	return append(env,
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=remote.origin.pushurl",
+		"GIT_CONFIG_VALUE_0=disabled://devagent-agent-may-not-push",
+	)
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
 }

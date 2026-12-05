@@ -14,6 +14,7 @@ import (
 	"gitlab.com/barbertop/devagent/internal/config"
 	"gitlab.com/barbertop/devagent/internal/engine"
 	"gitlab.com/barbertop/devagent/internal/execx"
+	"gitlab.com/barbertop/devagent/internal/lockfile"
 	"gitlab.com/barbertop/devagent/internal/publish"
 	"gitlab.com/barbertop/devagent/internal/store"
 	"gitlab.com/barbertop/devagent/internal/telegram"
@@ -36,6 +37,11 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	release, err := lockfile.Acquire(filepath.Join(cfg.DataDir, "devagent.lock"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer release()
 	st, err := store.Open(filepath.Join(cfg.DataDir, "devagent.db"))
 	if err != nil {
 		log.Fatal(err)
@@ -57,7 +63,7 @@ func main() {
 	})
 	bot.SetEngine(engineAPI{eng})
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	if err := eng.Resume(ctx); err != nil {

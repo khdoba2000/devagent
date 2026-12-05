@@ -135,11 +135,27 @@ func TestRunCancel(t *testing.T) {
 	assertDead(t, pid)
 }
 
-func TestRunHidesBotToken(t *testing.T) {
+func TestRunEnvironmentBackstop(t *testing.T) {
 	c, _ := fake(t, "env")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "secret")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("GH_TOKEN", "ghp_x")
 	r, err := c.Run(context.Background(), RunSpec{Dir: t.TempDir(), Prompt: "x", SessionID: "s", Timeout: 5 * time.Second, MaxTurns: 10}, nil)
-	if err != nil || r.Text != "[]" {
+	if err != nil || r.Text != "[|||remote.origin.pushurl=disabled://devagent-agent-may-not-push]" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestRunReportsPID(t *testing.T) {
+	c, pidFile := fake(t, "ok")
+	var got int
+	_, err := c.Run(context.Background(), RunSpec{Dir: t.TempDir(), Prompt: "x", SessionID: "s", Timeout: 5 * time.Second, MaxTurns: 10,
+		OnStart: func(pid int) { got = pid }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(pidFile)
+	if want, _ := strconv.Atoi(strings.TrimSpace(string(b))); got == 0 || got != want {
+		t.Fatalf("OnStart pid %d, process %d", got, want)
 	}
 }

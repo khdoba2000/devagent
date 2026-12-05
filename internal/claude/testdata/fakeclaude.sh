@@ -3,7 +3,7 @@
 [ -n "$FAKE_PID_FILE" ] && echo $$ > "$FAKE_PID_FILE"
 case "$FAKE_MODE" in
 ok) cat "$FAKE_FIXTURE" ;;
-env) printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"[%s]"}\n' "$TELEGRAM_BOT_TOKEN" ;;
+env) printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"[%s|%s|%s|%s=%s]"}\n' "$TELEGRAM_BOT_TOKEN" "$SSH_AUTH_SOCK" "$GH_TOKEN" "$GIT_CONFIG_KEY_0" "$GIT_CONFIG_VALUE_0" ;;
 forever)
   i=0
   while true; do

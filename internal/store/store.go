@@ -41,7 +41,7 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 const cols = `id, thread_id, title, description, phase, failed_from, session_id, affected_repos, branch,
-pr_urls, fix_attempts, addendum_n, pending_repos, run_in_flight, pending, created_at, updated_at`
+pr_urls, fix_attempts, addendum_n, pending_repos, run_in_flight, run_pid, last_run, pending, created_at, updated_at`
 
 // Create inserts t and sets its ID and timestamps.
 func (s *Store) Create(t *task.Task) error {
@@ -52,8 +52,8 @@ func (s *Store) Create(t *task.Task) error {
 		return err
 	}
 	res, err := s.db.Exec(`INSERT INTO tasks (thread_id, title, description, phase, failed_from, session_id,
-affected_repos, branch, pr_urls, fix_attempts, addendum_n, pending_repos, run_in_flight, pending, created_at, updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a[1:]...)
+affected_repos, branch, pr_urls, fix_attempts, addendum_n, pending_repos, run_in_flight, run_pid, last_run, pending, created_at, updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, a[1:]...)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func (s *Store) Save(t task.Task) error {
 		return err
 	}
 	res, err := s.db.Exec(`UPDATE tasks SET thread_id=?, title=?, description=?, phase=?, failed_from=?, session_id=?,
-affected_repos=?, branch=?, pr_urls=?, fix_attempts=?, addendum_n=?, pending_repos=?, run_in_flight=?, pending=?, created_at=?, updated_at=?
+affected_repos=?, branch=?, pr_urls=?, fix_attempts=?, addendum_n=?, pending_repos=?, run_in_flight=?, run_pid=?, last_run=?, pending=?, created_at=?, updated_at=?
 WHERE id=?`, append(a[1:], t.ID)...)
 	if err != nil {
 		return err
@@ -140,11 +140,12 @@ func scan(r scanner) (task.Task, error) {
 		phase, failed        string
 		repos, urls, pending string
 		pendingRepos         string
+		lastRun              string
 		inFlight             int
 		created, updated     int64
 	)
 	err := r.Scan(&t.ID, &t.ThreadID, &t.Title, &t.Description, &phase, &failed, &t.SessionID, &repos,
-		&t.Branch, &urls, &t.FixAttempts, &t.AddendumN, &pendingRepos, &inFlight, &pending, &created, &updated)
+		&t.Branch, &urls, &t.FixAttempts, &t.AddendumN, &pendingRepos, &inFlight, &t.RunPID, &lastRun, &pending, &created, &updated)
 	if err != nil {
 		return t, err
 	}
@@ -154,7 +155,7 @@ func scan(r scanner) (task.Task, error) {
 	for _, f := range []struct {
 		src string
 		dst any
-	}{{repos, &t.AffectedRepos}, {urls, &t.PRURLs}, {pending, &t.Pending}, {pendingRepos, &t.PendingRepos}} {
+	}{{repos, &t.AffectedRepos}, {urls, &t.PRURLs}, {pending, &t.Pending}, {pendingRepos, &t.PendingRepos}, {lastRun, &t.LastRun}} {
 		if err := json.Unmarshal([]byte(f.src), f.dst); err != nil {
 			return t, fmt.Errorf("decode task %d: %w", t.ID, err)
 		}
@@ -179,11 +180,15 @@ func encode(t *task.Task) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	lastRun, err := json.Marshal(t.LastRun)
+	if err != nil {
+		return nil, err
+	}
 	inFlight := 0
 	if t.RunInFlight {
 		inFlight = 1
 	}
 	return []any{t.ID, t.ThreadID, t.Title, t.Description, string(t.Phase), string(t.FailedFrom), t.SessionID,
-		string(repos), t.Branch, string(urls), t.FixAttempts, t.AddendumN, string(pendingRepos), inFlight, string(pending),
+		string(repos), t.Branch, string(urls), t.FixAttempts, t.AddendumN, string(pendingRepos), inFlight, t.RunPID, string(lastRun), string(pending),
 		t.CreatedAt.UnixNano(), t.UpdatedAt.UnixNano()}, nil
 }

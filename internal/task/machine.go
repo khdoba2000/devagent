@@ -140,6 +140,10 @@ func Next(t Task, ev Event, maxFix int) (Phase, Action, error) {
 			return Revising, ActRun, nil
 		}
 	case Failed:
+		if ev.Kind == EvUserMessage && t.FailedFrom == Checking {
+			// Re-running the same checks on the same code would just fail again: let the agent fix it.
+			return Implementing, ActRun, nil
+		}
 		if ev.Kind == EvUserMessage && t.FailedFrom != "" {
 			return t.FailedFrom, ActRun, nil
 		}

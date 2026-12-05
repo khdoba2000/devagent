@@ -78,6 +78,13 @@ func TestFailedResumesFromFailedFrom(t *testing.T) {
 	}
 }
 
+func TestFailedChecksRetryRunsAFix(t *testing.T) {
+	got, act, err := Next(Task{Phase: Failed, FailedFrom: Checking, FixAttempts: 3}, Event{Kind: EvUserMessage}, 3)
+	if err != nil || got != Implementing || act != ActRun {
+		t.Fatalf("got %s %v %v", got, act, err)
+	}
+}
+
 func TestPhaseHelpers(t *testing.T) {
 	for _, p := range []Phase{AwaitPRD, AwaitSpec, AwaitAddendum} {
 		if !p.AtGate() {

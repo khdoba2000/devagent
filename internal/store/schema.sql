@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     addendum_n     INTEGER NOT NULL DEFAULT 0,
     pending_repos  TEXT NOT NULL DEFAULT 'null',
     run_in_flight  INTEGER NOT NULL DEFAULT 0,
+    run_pid        INTEGER NOT NULL DEFAULT 0,
+    last_run       TEXT NOT NULL DEFAULT 'null',
     pending        TEXT NOT NULL DEFAULT 'null',
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL

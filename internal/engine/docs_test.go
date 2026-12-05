@@ -195,6 +195,10 @@ func TestMissingDocFails(t *testing.T) {
 	if got := h.task(t, tk.ThreadID); got.Phase != task.AwaitPRD {
 		t.Fatalf("phase %s", got.Phase)
 	}
+	retry := h.c.all()[2].Prompt
+	if !strings.Contains(retry, "Write the PRD") || !strings.Contains(retry, "try again") {
+		t.Fatalf("retry lost the step's instruction or the owner's message: %s", retry)
+	}
 }
 
 func TestAgentErrorFails(t *testing.T) {

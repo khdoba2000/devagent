@@ -89,8 +89,11 @@ func Load() (Config, error) {
 			},
 		},
 	}
-	if abs, err := filepath.Abs(c.AgentSettings); err == nil {
-		c.AgentSettings = abs // claude runs with the task dir as cwd
+	// Both must be absolute: claude runs with the task dir as cwd, and permission rules use absolute paths.
+	for _, p := range []*string{&c.AgentSettings, &c.DataDir} {
+		if abs, err := filepath.Abs(*p); err == nil {
+			*p = abs
+		}
 	}
 	if c.BotToken == "" {
 		return c, fmt.Errorf("TELEGRAM_BOT_TOKEN is required")

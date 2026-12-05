@@ -77,3 +77,27 @@ func TestSplit(t *testing.T) {
 }
 
 func utf8Valid(s string) bool { return utf8.ValidString(s) }
+
+// Review finding: a whitespace-only part makes Telegram reject it and drops the rest.
+func TestSplitNeverProducesBlankParts(t *testing.T) {
+	in := strings.Repeat("y", 3999) + "\n\n" + strings.Repeat("x", 5000)
+	parts := Split(in, 4000)
+	for i, p := range parts {
+		if strings.TrimSpace(p) == "" {
+			t.Fatalf("part %d is blank", i)
+		}
+		if len([]rune(p)) > 4000 {
+			t.Fatalf("part %d too long", i)
+		}
+	}
+	if strings.Join(parts, "") != in {
+		t.Fatal("content lost")
+	}
+}
+
+// Review finding 3: updates must be handled one at a time, in order.
+func TestSettingsAreSynchronous(t *testing.T) {
+	if !settings("tok").Synchronous {
+		t.Fatal("telebot must process updates in order")
+	}
+}

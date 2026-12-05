@@ -26,6 +26,7 @@ func TestRoundTrip(t *testing.T) {
 		ThreadID: 55, Title: "t", Description: "d", Phase: task.Review, FailedFrom: task.PRDDraft,
 		SessionID: "sid", AffectedRepos: []string{"backend", "mobile"}, Branch: "agent/T1-x",
 		PRURLs: map[string]string{"backend": "https://gl/mr/1"}, FixAttempts: 2, AddendumN: 1, PendingRepos: []string{"web"},
+		RunPID: 77, LastRun: &task.RunRecord{Name: "fix", Message: "m", Report: "r", Addendum: "a.md", Pending: []string{"p"}, Setup: true},
 		RunInFlight: true, Pending: []string{"also x"},
 	}
 	want := in

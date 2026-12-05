@@ -46,7 +46,19 @@ type Task struct {
 	AddendumN     int
 	PendingRepos  []string // repos an addendum adds; applied when it is approved
 	RunInFlight   bool
-	Pending       []string // owner messages received during a run
+	RunPID        int        // process group of the running claude, to kill it after a crash
+	LastRun       *RunRecord // the most recent agent run, replayed after an interruption
+	Pending       []string   // owner messages received during a run
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// RunRecord is what an agent run was asked to do, kept so it can be replayed.
+type RunRecord struct {
+	Name     string   `json:"name"`
+	Message  string   `json:"message,omitempty"`
+	Report   string   `json:"report,omitempty"`
+	Addendum string   `json:"addendum,omitempty"`
+	Pending  []string `json:"pending,omitempty"`
+	Setup    bool     `json:"setup,omitempty"`
 }

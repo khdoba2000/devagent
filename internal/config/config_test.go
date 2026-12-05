@@ -87,3 +87,16 @@ func TestLoadMissingToken(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// Review finding: a relative DATA_DIR would make every absolute Edit(//...) rule wrong.
+func TestDataDirMadeAbsolute(t *testing.T) {
+	setRequired(t)
+	t.Setenv("DATA_DIR", "data")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(c.DataDir) || filepath.Base(c.DataDir) != "data" {
+		t.Fatalf("datadir %q", c.DataDir)
+	}
+}

@@ -9,7 +9,7 @@ func TestRenderAll(t *testing.T) {
 	d := Data{TaskID: 4, Title: "Bonus", Description: "Give barbers a bonus", TaskDir: "/t/T4",
 		Message: "use the home screen", Pending: []string{"also x"}, Report: "## web: lint failed",
 		Repos: []string{"backend", "mobile"}, Addendum: "spec-addendum-1.md", AddendumN: 2}
-	for _, name := range []string{"clarify", "prd", "spec", "implement", "fix", "revise", "interrupted"} {
+	for _, name := range []string{"clarify", "prd", "spec", "implement", "fix", "revise"} {
 		out, err := Render(name, d)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -41,7 +41,9 @@ func TestContent(t *testing.T) {
 	check("implement", "spec.md", "backend/", "never push")
 	check("fix", "LINTFAIL")
 	check("revise", "home", "spec-addendum-3.md", `"api_change"`)
-	check("interrupted", "interrupted")
+	check("interrupted", "interrupted", "/t/T4")
+	d.Report = ""
+	check("fix", "earlier in this conversation")
 	if _, err := Render("nope", d); err == nil {
 		t.Error("unknown template must error")
 	}

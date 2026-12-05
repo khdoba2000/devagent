@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,8 @@ import (
 
 func TestResumeOnlyInFlight(t *testing.T) {
 	h := newHarness(t, step{text: "Implemented."})
-	h.seed(t, task.Task{ThreadID: 7, Phase: task.Implementing, RunInFlight: true, AffectedRepos: []string{"backend"}})
+	h.seed(t, task.Task{ThreadID: 7, Phase: task.Implementing, RunInFlight: true, AffectedRepos: []string{"backend"},
+		RunPID: 4242, LastRun: &task.RunRecord{Name: "implement", Setup: true, Pending: []string{"use int64 ids"}}})
 	h.seed(t, task.Task{ThreadID: 8, Phase: task.AwaitSpec, AffectedRepos: []string{"web"}})
 	if err := h.e.Resume(ctx); err != nil {
 		t.Fatal(err)
@@ -21,8 +23,16 @@ func TestResumeOnlyInFlight(t *testing.T) {
 	if len(specs) != 1 || !specs[0].Resume || !strings.Contains(specs[0].Prompt, "interrupted") {
 		t.Fatalf("runs %+v", specs)
 	}
-	if h.ws.has("setup") != 0 {
-		t.Fatal("resume must not re-run setup")
+	// The interrupted step's own instruction and the owner's queued message are replayed.
+	if !strings.Contains(specs[0].Prompt, "Work only in these worktrees") || !strings.Contains(specs[0].Prompt, "use int64 ids") {
+		t.Fatalf("prompt lost the interrupted step: %s", specs[0].Prompt)
+	}
+	// Setup may have been what was interrupted (npm ci), so it runs again.
+	if h.ws.has("setup backend") != 1 {
+		t.Fatal("setup not re-run")
+	}
+	if !slices.Equal(h.killed, []int{4242}) {
+		t.Fatalf("stale claude not killed: %v", h.killed)
 	}
 	if !h.n.said(0, "devagent online") || !h.n.said(0, "T2") {
 		t.Fatalf("no online message: %v", h.n.sends)

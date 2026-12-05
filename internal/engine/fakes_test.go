@@ -44,6 +44,9 @@ func (f *fakeClaude) Run(ctx context.Context, spec claude.RunSpec, p claude.Prog
 		s = f.script[i]
 	}
 	f.mu.Unlock()
+	if spec.OnStart != nil {
+		spec.OnStart(9000 + i)
+	}
 	if f.started != nil {
 		f.started <- spec
 	}
@@ -117,11 +120,12 @@ func (n *fakeNotify) said(thread int, s string) bool {
 }
 
 type fakeWS struct {
-	mu       sync.Mutex
-	root     string
-	calls    []string
-	checks   []bool // scripted Check results, in order; default pass
-	nChecked int
+	mu          sync.Mutex
+	root        string
+	calls       []string
+	checks      []bool // scripted Check results, in order; default pass
+	blockChecks bool   // Check waits for ctx cancellation
+	nChecked    int
 }
 
 func (w *fakeWS) log(s string) { w.mu.Lock(); w.calls = append(w.calls, s); w.mu.Unlock() }
@@ -135,7 +139,12 @@ func (w *fakeWS) Setup(_ context.Context, id int64, key string) error {
 	w.log("setup " + key)
 	return nil
 }
-func (w *fakeWS) Check(_ context.Context, id int64, keys []string) (bool, string) {
+func (w *fakeWS) Check(ctx context.Context, id int64, keys []string) (bool, string) {
+	if w.blockChecks {
+		<-ctx.Done()
+		w.log("check cancelled")
+		return false, "cancelled"
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ok := true
@@ -195,12 +204,13 @@ func (p *fakePub) Closed(_ context.Context, repo config.Repo, url string) (bool,
 }
 
 type harness struct {
-	e  *Engine
-	c  *fakeClaude
-	n  *fakeNotify
-	ws *fakeWS
-	p  *fakePub
-	st *store.Store
+	killed []int
+	e      *Engine
+	c      *fakeClaude
+	n      *fakeNotify
+	ws     *fakeWS
+	p      *fakePub
+	st     *store.Store
 }
 
 func newHarness(t *testing.T, script ...step) *harness {
@@ -217,7 +227,8 @@ func newHarness(t *testing.T, script ...step) *harness {
 	}
 	n := 0
 	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, Cfg: cfg,
-		NewID: func() string { n++; return fmt.Sprintf("sess-%d", n) }})
+		NewID:     func() string { n++; return fmt.Sprintf("sess-%d", n) },
+		KillGroup: func(pid int) { h.killed = append(h.killed, pid) }})
 	return h
 }
 

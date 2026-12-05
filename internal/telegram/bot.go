@@ -41,11 +41,17 @@ type Bot struct {
 
 // New connects to Telegram. Call SetEngine before Start.
 func New(token string, ownerID, groupID int64) (*Bot, error) {
-	b, err := tele.NewBot(tele.Settings{Token: token, Poller: &tele.LongPoller{Timeout: 30 * time.Second}})
+	b, err := tele.NewBot(settings(token))
 	if err != nil {
 		return nil, err
 	}
 	return &Bot{b: b, chat: &tele.Chat{ID: groupID}, ownerID: ownerID}, nil
+}
+
+// settings: Synchronous so updates are handled one at a time in the order sent
+// (feedback then "approve" must not be reordered). Engine calls return quickly.
+func settings(token string) tele.Settings {
+	return tele.Settings{Token: token, Synchronous: true, Poller: &tele.LongPoller{Timeout: 30 * time.Second}}
 }
 
 // SetEngine wires the engine (it needs the bot as its notifier, so it is built after).
@@ -88,6 +94,12 @@ func (b *Bot) onText(c tele.Context) error {
 	if !ok {
 		return nil
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("panic handling %s: %v", cmd.Kind, r)
+			_, _ = b.Send(context.Background(), cmd.ThreadID, fmt.Sprintf("Internal error: %v", r))
+		}
+	}()
 	ctx := context.Background()
 	var err error
 	switch cmd.Kind {

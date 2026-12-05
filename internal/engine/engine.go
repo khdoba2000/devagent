@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"gitlab.com/barbertop/devagent/internal/claude"
@@ -58,6 +61,8 @@ type Deps struct {
 	Notify Notifier
 	Cfg    config.Config
 	NewID  func() string // new Claude session ids; defaults to random UUIDs
+	// KillGroup kills a claude process group left over from a crashed bot; defaults to killStaleClaude.
+	KillGroup func(pid int)
 }
 
 // Owner-facing texts.
@@ -85,6 +90,9 @@ type Engine struct {
 func New(d Deps) *Engine {
 	if d.NewID == nil {
 		d.NewID = newUUID
+	}
+	if d.KillGroup == nil {
+		d.KillGroup = killStaleClaude
 	}
 	n := d.Cfg.Limits.MaxConcurrent
 	if n < 1 {
@@ -242,6 +250,8 @@ type run struct {
 	data  prompts.Data
 	fresh bool // first run of the session
 	setup bool // run repo setup before the agent
+	// interrupted: this run replays one that was cut off; the prompt says so first.
+	interrupted bool
 }
 
 // apply feeds ev to the state machine, saves the task and performs the action. Caller holds mu.
@@ -265,6 +275,8 @@ func (e *Engine) apply(t *task.Task, ev task.Event, in info) {
 		t.AffectedRepos, t.PendingRepos = t.PendingRepos, nil
 	case from == task.Checking && next == task.Implementing:
 		t.FixAttempts++
+	case from == task.Failed && next == task.Implementing && t.FailedFrom == task.Checking:
+		t.FixAttempts = 0
 	case from == task.Checking && next == task.Pushing:
 		t.FixAttempts = 0
 	}
@@ -306,8 +318,11 @@ func (e *Engine) startPhase(t *task.Task, from task.Phase, ev task.Event, in inf
 	}
 	r := run{data: prompts.Data{Message: in.text}}
 	switch {
+	case from == task.Failed && t.FailedFrom == task.Checking:
+		r.name = "fix" // no report: the failing output is earlier in this session
 	case from == task.Failed:
-		r.name = "interrupted"
+		e.replay(t, in.text)
+		return
 	case t.Phase == task.Clarify:
 		r.name = "clarify"
 	case t.Phase == task.PRDDraft:
@@ -342,12 +357,30 @@ func (e *Engine) drainPending(t *task.Task) {
 	e.apply(t, task.Event{Kind: task.EvUserMessage}, info{text: text})
 }
 
+// replay re-runs the task's last run after an interruption or failure, prefixed with a note
+// that it was interrupted. message, if any, is the owner's new message. Caller holds mu.
+func (e *Engine) replay(t *task.Task, message string) {
+	lr := t.LastRun
+	if lr == nil {
+		lr = &task.RunRecord{Name: "clarify"}
+	}
+	r := run{name: lr.Name, setup: lr.Setup, interrupted: true, data: prompts.Data{
+		Message: lr.Message, Report: lr.Report, Addendum: lr.Addendum}}
+	t.Pending = append(append([]string(nil), lr.Pending...), t.Pending...)
+	if message != "" {
+		t.Pending = append(t.Pending, message)
+	}
+	e.launch(t, r)
+}
+
 // launch marks the task as running and starts the agent in the background. Caller holds mu.
 func (e *Engine) launch(t *task.Task, r run) {
 	r.data.TaskID, r.data.Title, r.data.Description = t.ID, t.Title, t.Description
 	r.data.TaskDir = e.d.WS.TaskDir(t.ID)
 	r.data.Repos, r.data.AddendumN = t.AffectedRepos, t.AddendumN
 	r.data.Pending, t.Pending = t.Pending, nil
+	t.LastRun = &task.RunRecord{Name: r.name, Message: r.data.Message, Report: r.data.Report,
+		Addendum: r.data.Addendum, Pending: r.data.Pending, Setup: r.setup}
 	t.RunInFlight = true
 	if err := e.d.Store.Save(*t); err != nil {
 		t.RunInFlight = false
@@ -391,8 +424,10 @@ func (e *Engine) runAgent(ctx context.Context, t task.Task, r run) claude.Result
 		return claude.Result{IsError: true, Text: "writing CLAUDE.md: " + err.Error()}
 	}
 	if r.setup {
+		sctx, cancel := context.WithTimeout(ctx, e.d.Cfg.Limits.ImplTimeout)
+		defer cancel()
 		for _, k := range t.AffectedRepos {
-			if err := e.d.WS.Setup(ctx, t.ID, k); err != nil {
+			if err := e.d.WS.Setup(sctx, t.ID, k); err != nil {
 				return claude.Result{IsError: true, Text: "setting up " + k + ": " + err.Error()}
 			}
 		}
@@ -401,6 +436,13 @@ func (e *Engine) runAgent(ctx context.Context, t task.Task, r run) claude.Result
 	if err != nil {
 		return claude.Result{IsError: true, Text: err.Error()}
 	}
+	if r.interrupted {
+		note, err := prompts.Render("interrupted", r.data)
+		if err != nil {
+			return claude.Result{IsError: true, Text: err.Error()}
+		}
+		prompt = note + "\n---\n\n" + prompt
+	}
 	timeout, turns := e.d.Cfg.Limits.DocTimeout, e.d.Cfg.Limits.DocTurns
 	if t.Phase == task.Implementing || t.Phase == task.Revising {
 		timeout, turns = e.d.Cfg.Limits.ImplTimeout, e.d.Cfg.Limits.ImplTurns
@@ -408,6 +450,7 @@ func (e *Engine) runAgent(ctx context.Context, t task.Task, r run) claude.Result
 	spec := claude.RunSpec{
 		Dir: dir, Prompt: prompt, SessionID: t.SessionID, Resume: !r.fresh,
 		Perms: perms.For(t.Phase, dir, t.AffectedRepos), Timeout: timeout, MaxTurns: turns,
+		OnStart: func(pid int) { e.setPID(t.ID, pid) },
 	}
 	progress := e.progress(ctx, t)
 	res, err := e.d.Claude.Run(ctx, spec, progress)
@@ -420,6 +463,15 @@ func (e *Engine) runAgent(ctx context.Context, t task.Task, r run) claude.Result
 		return claude.Result{IsError: true, Text: err.Error()}
 	}
 	return res
+}
+
+func (e *Engine) setPID(id int64, pid int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t, err := e.d.Store.Get(id); err == nil && t.RunInFlight {
+		t.RunPID = pid
+		_ = e.d.Store.Save(t)
+	}
 }
 
 // progress keeps one message per run updated with the agent's latest action, at most every 3s.
@@ -446,7 +498,7 @@ func (e *Engine) finishRun(id int64, res claude.Result) {
 	if err != nil {
 		return
 	}
-	t.RunInFlight = false
+	t.RunInFlight, t.RunPID = false, 0
 	if t.Phase.Terminal() { // cancelled while running
 		_ = e.d.Store.Save(t)
 		e.goCleanup(t)
@@ -532,10 +584,12 @@ func (e *Engine) goChecks(id int64) {
 			return
 		}
 		e.send(t.ThreadID, "Running checks on "+strings.Join(t.AffectedRepos, ", ")+"…")
-		passed, report := e.d.WS.Check(e.base, id, t.AffectedRepos)
+		ctx, done := e.cancellable(id, e.d.Cfg.Limits.ImplTimeout)
+		passed, report := e.d.WS.Check(ctx, id, t.AffectedRepos)
+		done()
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		if t, ok = e.reload(id, task.Checking); !ok {
+		if t, ok = e.reloadOrCleanup(id, task.Checking); !ok {
 			return
 		}
 		if passed {
@@ -556,10 +610,12 @@ func (e *Engine) goPush(id int64) {
 		if !ok {
 			return
 		}
-		urls, err := e.publish(t)
+		ctx, done := e.cancellable(id, 15*time.Minute)
+		urls, err := e.publish(ctx, t)
+		done()
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		if t, ok = e.reload(id, task.Pushing); !ok {
+		if t, ok = e.reloadOrCleanup(id, task.Pushing); !ok {
 			return
 		}
 		if t.PRURLs == nil {
@@ -576,8 +632,7 @@ func (e *Engine) goPush(id int64) {
 	}()
 }
 
-func (e *Engine) publish(t task.Task) (map[string]string, error) {
-	ctx := e.base
+func (e *Engine) publish(ctx context.Context, t task.Task) (map[string]string, error) {
 	title := fmt.Sprintf("T%d: %s", t.ID, t.Title)
 	body := e.prBody(t)
 	urls := map[string]string{}
@@ -638,6 +693,30 @@ func (e *Engine) goCleanup(t task.Task) {
 	}()
 }
 
+// cancellable returns a context bounded by timeout that Cancel can stop, and a func to release it.
+func (e *Engine) cancellable(id int64, timeout time.Duration) (context.Context, func()) {
+	ctx, cancel := context.WithTimeout(e.base, timeout)
+	e.mu.Lock()
+	e.cancels[id] = cancel
+	e.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		e.mu.Lock()
+		delete(e.cancels, id)
+		e.mu.Unlock()
+	}
+}
+
+// reloadOrCleanup is reload for background work: if the task was cancelled or closed meanwhile,
+// it removes the worktrees (Cancel left that to us). Caller holds mu.
+func (e *Engine) reloadOrCleanup(id int64, phase task.Phase) (task.Task, bool) {
+	t, ok := e.reload(id, phase)
+	if !ok && e.base.Err() == nil && t.Phase.Terminal() {
+		e.goCleanup(t)
+	}
+	return t, ok
+}
+
 // load reads a task, if it is still in phase.
 func (e *Engine) load(id int64, phase task.Phase) (task.Task, bool) {
 	e.mu.Lock()
@@ -674,7 +753,11 @@ func (e *Engine) Resume(ctx context.Context) error {
 		t := &ts[i]
 		switch {
 		case t.RunInFlight:
-			e.launch(t, run{name: "interrupted"})
+			if t.RunPID > 0 {
+				e.d.KillGroup(t.RunPID) // a claude that outlived a crashed bot
+			}
+			t.RunPID = 0
+			e.replay(t, "")
 		case t.Phase == task.Checking:
 			e.goChecks(t.ID)
 		case t.Phase == task.Pushing:
@@ -780,6 +863,15 @@ func firstLine(s string, max int) string {
 		s = strings.TrimSpace(string(r[:max])) + "…"
 	}
 	return s
+}
+
+// killStaleClaude kills process group pid if its leader is still a claude process.
+func killStaleClaude(pid int) {
+	out, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil || !strings.Contains(string(out), "claude") {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 func newUUID() string {

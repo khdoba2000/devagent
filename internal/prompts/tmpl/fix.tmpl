@@ -1,6 +1,6 @@
-The bot ran the checks for task T{{.TaskID}} and they failed:
+The bot ran the checks for task T{{.TaskID}} and they failed{{if .Report}}:
 
-{{.Report}}
+{{.Report}}{{else}}. The failing output is earlier in this conversation; re-run the checks to see the current state.{{end}}
 
 Fix the cause (not the symptom), re-run the failing check yourself, and commit. Never push.
 {{template "message" .}}
