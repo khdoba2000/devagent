@@ -1,0 +1,45 @@
+# devagent
+
+A Telegram bot on your Mac. You give it a task, and headless Claude Code works through it:
+clarify → PRD → **approve** → spec → **approve** → implement → checks → MRs/PRs.
+It covers the TopMaster backend (GitLab MR to `staging`) and web and mobile (GitHub PR to `main`).
+You review and merge. The agent never pushes or merges.
+
+Design: `docs/superpowers/specs/2026-12-05-devagent-design.md`. CLI details: `docs/cli-notes.md`.
+
+## Setup (once)
+
+1. Create a bot with @BotFather and copy its token.
+2. Create a private group, turn on **Topics** in its settings, and add the bot as an admin with **Manage topics**.
+3. Find your user ID and the group's chat ID. For example, send a message in the group and open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates`: `message.from.id` is yours and `message.chat.id` is the group's (it starts with `-100`).
+4. `cp .env.example .env` and fill it in. `SUPERPOWERS_PLUGIN_DIR` is the folder under
+   `~/.claude/plugins/cache/claude-plugins-official/superpowers/` for the installed version.
+5. Make sure `claude`, `git`, `glab`, `gh`, `npm` and `fvm` work in your shell and are logged in.
+
+## Run
+
+```bash
+make run     # builds, then runs under caffeinate so the Mac doesn't idle-sleep mid-task
+```
+
+Run it only when you want. Messages sent while it is off are picked up at start (Telegram keeps them for 24 hours).
+A step that was cut off resumes on the next start.
+
+## Use
+
+- In **General**: `/new <what you want>` creates a topic for the task. `/tasks` lists active tasks.
+- In a **task topic**: answer the agent's questions in plain text. Reply `approve` to a PRD, spec or addendum,
+  or describe what to change. `/status`, `/cancel` and `/done` also work.
+- After the MRs/PRs are open, more messages in the topic become revisions. Small ones are pushed to the same branches.
+  If one needs another repo or changes the API, the agent writes a spec addendum and waits for `approve`.
+- A task closes on its own once all its MRs/PRs are merged or closed (checked every 15 minutes), or when you send `/done`.
+
+## Safety
+
+- Agent runs are sealed. They ignore your user Claude settings and have no MCP servers. Only the superpowers plugin is loaded.
+  Re-verify with `scripts/probe.sh <superpowers dir>` after Claude Code updates.
+- Each stage limits the agent's tools (`internal/perms`). While drafting documents it can only write `*.md` in the task folder.
+  While implementing it can only edit the affected repos' worktrees and can never run `git push`, `gh` or `glab`.
+- Work happens in git worktrees under `~/.devagent/tasks/T<n>/`. Your normal checkouts are never switched or modified.
+- Only your Telegram user, in the configured group, is served.
