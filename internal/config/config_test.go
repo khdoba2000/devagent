@@ -1,0 +1,89 @@
+package config
+
+import (
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func setRequired(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "tok")
+	t.Setenv("OWNER_TELEGRAM_ID", "42")
+	t.Setenv("GROUP_CHAT_ID", "-100123")
+	t.Setenv("SUPERPOWERS_PLUGIN_DIR", "/plugins/sp")
+	t.Setenv("DATA_DIR", "")
+	t.Setenv("HOME", "/home/me")
+}
+
+func TestLoadDefaults(t *testing.T) {
+	setRequired(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OwnerID != 42 || c.GroupChatID != -100123 {
+		t.Fatalf("ids: %d %d", c.OwnerID, c.GroupChatID)
+	}
+	var keys []string
+	for _, r := range c.Repos {
+		keys = append(keys, r.Key)
+	}
+	if !reflect.DeepEqual(keys, []string{"backend", "web", "mobile"}) {
+		t.Fatalf("keys %v", keys)
+	}
+	b, _ := c.Repo("backend")
+	if b.Base != "staging" || b.Host != "gitlab" {
+		t.Fatalf("backend %+v", b)
+	}
+	w, _ := c.Repo("web")
+	want := [][]string{{"npm", "run", "lint"}, {"npm", "run", "test", "--", "--run"}, {"npm", "run", "build"}}
+	if !reflect.DeepEqual(w.Checks, want) || w.Host != "github" || w.Base != "main" {
+		t.Fatalf("web %+v", w)
+	}
+	if !reflect.DeepEqual(w.CopyFiles, []string{".env"}) {
+		t.Fatalf("web copy %v", w.CopyFiles)
+	}
+	m, _ := c.Repo("mobile")
+	if !reflect.DeepEqual(m.CopyFiles, []string{".fvmrc"}) || !reflect.DeepEqual(m.Checks, [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}}) {
+		t.Fatalf("mobile %+v", m)
+	}
+	if c.Limits.MaxConcurrent != 2 || c.Limits.FixAttempts != 3 || c.Limits.PollEvery != 15*time.Minute {
+		t.Fatalf("limits %+v", c.Limits)
+	}
+	if c.Limits.DocTimeout != 30*time.Minute || c.Limits.ImplTimeout != 90*time.Minute || c.Limits.DocTurns != 80 || c.Limits.ImplTurns != 400 {
+		t.Fatalf("limits %+v", c.Limits)
+	}
+	if c.DataDir != filepath.Join("/home/me", ".devagent") {
+		t.Fatalf("datadir %s", c.DataDir)
+	}
+	if c.ClaudeBin != "claude" {
+		t.Fatalf("bin %s", c.ClaudeBin)
+	}
+	if _, ok := c.Repo("ios"); ok {
+		t.Fatal("unexpected repo")
+	}
+}
+
+func TestLoadPathOverride(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WEB_PATH", "/x/web")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := c.Repo("web")
+	if w.Path != "/x/web" {
+		t.Fatal(w.Path)
+	}
+}
+
+func TestLoadMissingToken(t *testing.T) {
+	setRequired(t)
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "TELEGRAM_BOT_TOKEN") {
+		t.Fatalf("err %v", err)
+	}
+}
