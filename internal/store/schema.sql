@@ -20,6 +20,20 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tasks_thread ON tasks(thread_id);
+CREATE TABLE IF NOT EXISTS releases (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id  INTEGER NOT NULL,
+    task_id    INTEGER NOT NULL DEFAULT 0,
+    status     TEXT NOT NULL,
+    version    TEXT NOT NULL DEFAULT '',
+    branch     TEXT NOT NULL DEFAULT '',
+    pr_url     TEXT NOT NULL DEFAULT '',
+    tag        TEXT NOT NULL DEFAULT '',
+    runs       TEXT NOT NULL DEFAULT '{}',
+    tagged_at  INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     task_id    INTEGER NOT NULL,

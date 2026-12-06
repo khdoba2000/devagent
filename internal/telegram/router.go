@@ -11,7 +11,7 @@ type Update struct {
 	Text     string
 }
 
-// Command is what the owner asked for. Kind: new, message, status, tasks, cancel, done, apk, usage.
+// Command is what the owner asked for. Kind: new, message, status, tasks, cancel, done, apk, release, usage.
 type Command struct {
 	Kind     string
 	ThreadID int
@@ -46,7 +46,7 @@ func Route(u Update, ownerID, groupID int64) (Command, bool) {
 			} else {
 				c.Kind, c.Arg = "new", arg
 			}
-		case "tasks", "status":
+		case "tasks", "status", "release":
 			c.Kind = cmd
 		default:
 			c.Kind = "usage"
@@ -54,7 +54,7 @@ func Route(u Update, ownerID, groupID int64) (Command, bool) {
 		return c, true
 	}
 	switch cmd {
-	case "status", "cancel", "done", "apk":
+	case "status", "cancel", "done", "apk", "release":
 		c.Kind = cmd
 	case "":
 		c.Kind, c.Arg = "message", text
@@ -70,9 +70,9 @@ func RouteCallback(u Update, ownerID, groupID int64) (Command, bool) {
 	if u.UserID != ownerID || u.ChatID != groupID || u.ThreadID == 0 {
 		return Command{}, false
 	}
-	switch strings.TrimSpace(u.Text) {
-	case "apk":
-		return Command{Kind: "apk", ThreadID: u.ThreadID}, true
+	switch k := strings.TrimSpace(u.Text); k {
+	case "apk", "release":
+		return Command{Kind: k, ThreadID: u.ThreadID}, true
 	}
 	return Command{}, false
 }

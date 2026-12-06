@@ -19,20 +19,24 @@ type EngineAPI interface {
 	MarkDone(ctx context.Context, threadID int) error
 	Status(ctx context.Context, threadID int) (string, error)
 	BuildAPK(ctx context.Context, threadID int) error
+	Release(ctx context.Context, threadID int) error
 }
 
-// apkButton is the inline button that asks for a test APK; its data is engine.APKButtonData.
-const apkButton = "apk"
+// Inline buttons. A button's data is also its telebot Unique, so each has its own handler:
+// apk asks for a test APK (engine.APKButtonData), release for a store release (engine.ReleaseData).
+var buttons = []string{"apk", "release"}
 
 const usage = `In General:
 /new <what you want> — start a task (it gets its own topic)
 /tasks — list active tasks
+/release — release the mobile app to App Store and Play Market
 
 In a task's topic:
 plain text — answer the agent or give feedback
 approve — approve the PRD, spec or addendum it posted
 /status, /cancel, /done
-/apk — build a test Android APK (mobile tasks in review)`
+/apk — build a test Android APK (mobile tasks in review)
+/release — release the mobile app (progress is reported in this topic)`
 
 const maxLen = 4000
 
@@ -68,7 +72,9 @@ func (b *Bot) Start() {
 	for _, kind := range []string{tele.OnDocument, tele.OnPhoto, tele.OnVoice, tele.OnVideo, tele.OnSticker} {
 		b.b.Handle(kind, b.onOther)
 	}
-	b.b.Handle(&tele.Btn{Unique: apkButton}, b.onCallback)
+	for _, u := range buttons {
+		b.b.Handle(&tele.Btn{Unique: u}, b.onCallback)
+	}
 	b.b.Start()
 }
 
@@ -126,6 +132,8 @@ func (b *Bot) onText(c tele.Context) error {
 		err = b.eng.MarkDone(ctx, cmd.ThreadID)
 	case "apk":
 		err = b.eng.BuildAPK(ctx, cmd.ThreadID)
+	case "release":
+		err = b.eng.Release(ctx, cmd.ThreadID)
 	case "status", "tasks":
 		var s string
 		if s, err = b.eng.Status(ctx, cmd.ThreadID); err == nil {
@@ -154,9 +162,17 @@ func (b *Bot) onCallback(c tele.Context) error {
 		log.Printf("ignoring button %q from user %d in chat %d thread %d", cb.Data, u.UserID, u.ChatID, u.ThreadID)
 		return nil
 	}
-	if err := b.eng.BuildAPK(context.Background(), cmd.ThreadID); err != nil {
-		log.Printf("telegram apk: %v", err)
-		_, _ = b.Send(context.Background(), cmd.ThreadID, "Error: "+err.Error())
+	ctx := context.Background()
+	var err error
+	switch cmd.Kind {
+	case "apk":
+		err = b.eng.BuildAPK(ctx, cmd.ThreadID)
+	case "release":
+		err = b.eng.Release(ctx, cmd.ThreadID)
+	}
+	if err != nil {
+		log.Printf("telegram %s button: %v", cmd.Kind, err)
+		_, _ = b.Send(ctx, cmd.ThreadID, "Error: "+err.Error())
 	}
 	return nil
 }
@@ -164,7 +180,7 @@ func (b *Bot) onCallback(c tele.Context) error {
 // SendButton implements engine.Notifier: text with one inline button whose tap sends data back.
 func (b *Bot) SendButton(_ context.Context, threadID int, text, label, data string) (int, error) {
 	opts := b.opts(threadID)
-	opts.ReplyMarkup = &tele.ReplyMarkup{InlineKeyboard: [][]tele.InlineButton{{{Unique: apkButton, Text: label, Data: data}}}}
+	opts.ReplyMarkup = &tele.ReplyMarkup{InlineKeyboard: [][]tele.InlineButton{{{Unique: data, Text: label, Data: data}}}}
 	m, err := b.b.Send(b.chat, text, opts)
 	if err != nil {
 		return 0, err

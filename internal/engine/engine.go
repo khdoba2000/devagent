@@ -77,8 +77,10 @@ type Deps struct {
 	Notify Notifier
 	APK    APKBuilder // nil: test APKs are not offered
 	Share  APKSharer  // nil: APKs over 50 MB get the CI run link instead of a download link
-	Cfg    config.Config
-	NewID  func() string // new Claude session ids; defaults to random UUIDs
+	// Release prepares and watches store releases; nil: releases are not offered.
+	Release Releaser
+	Cfg     config.Config
+	NewID   func() string // new Claude session ids; defaults to random UUIDs
 	// KillGroup kills a claude process group left over from a crashed bot; defaults to killStaleClaude.
 	KillGroup func(pid int)
 }
@@ -108,9 +110,12 @@ type Engine struct {
 	sem     chan struct{}
 	cancels map[int64]context.CancelFunc
 	apks    map[int64]bool // tasks with a test APK build running (in memory only)
-	wg      sync.WaitGroup
-	base    context.Context
-	stop    context.CancelFunc
+	// relMu serializes PollRelease, so a merged release PR is tagged once.
+	relMu       sync.Mutex
+	relWatching bool // a goReleaseWatch loop is running (guarded by mu)
+	wg          sync.WaitGroup
+	base        context.Context
+	stop        context.CancelFunc
 }
 
 // New returns an Engine.
@@ -239,12 +244,15 @@ func (e *Engine) Status(ctx context.Context, threadID int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(ts) == 0 {
-		return "No active tasks.", nil
-	}
 	var lines []string
 	for _, t := range ts {
 		lines = append(lines, statusLine(t))
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "No active tasks.")
+	}
+	if r, err := e.d.Store.ActiveRelease(); err == nil {
+		lines = append(lines, "Store "+releaseLine(r))
 	}
 	return strings.Join(lines, "\n"), nil
 }
@@ -924,6 +932,7 @@ func (e *Engine) Resume(ctx context.Context) error {
 			e.goPush(t.ID)
 		}
 	}
+	e.resumeRelease()
 	return nil
 }
 
@@ -939,9 +948,13 @@ func (e *Engine) PollOnce(ctx context.Context) error {
 		if t.Phase != task.Review || len(t.PRURLs) == 0 || !e.allClosed(ctx, t) {
 			continue
 		}
+		offer := e.mobileMerged(ctx, t)
 		e.mu.Lock()
 		if cur, ok := e.reload(t.ID, task.Review); ok {
 			e.apply(&cur, task.Event{Kind: task.EvAllClosed}, info{})
+			if offer && cur.Phase == task.Done {
+				e.offerRelease(cur)
+			}
 		}
 		e.mu.Unlock()
 	}

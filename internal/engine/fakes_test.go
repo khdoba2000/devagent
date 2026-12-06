@@ -13,6 +13,7 @@ import (
 	"gitlab.com/barbertop/devagent/internal/apk"
 	"gitlab.com/barbertop/devagent/internal/claude"
 	"gitlab.com/barbertop/devagent/internal/config"
+	"gitlab.com/barbertop/devagent/internal/release"
 	"gitlab.com/barbertop/devagent/internal/store"
 	"gitlab.com/barbertop/devagent/internal/task"
 )
@@ -280,6 +281,98 @@ func (p *fakePub) Closed(_ context.Context, repo config.Repo, url string) (bool,
 	return p.closed[url], nil
 }
 
+// fakeRelease is a scripted Releaser.
+type fakeRelease struct {
+	mu         sync.Mutex
+	calls      []string
+	prepareErr error
+	pr         map[string]string // PR url → state
+	mergeSHA   string
+	version    string // VersionAt result
+	tagErr     error
+	runs       map[string]release.Run // workflow → run FindRun returns; missing: not started
+	status     map[int64]release.Run  // run id → RunStatus result
+	notes      release.Notes
+}
+
+func (f *fakeRelease) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
+
+func (f *fakeRelease) has(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeRelease) Prepare(_ context.Context, repo config.Repo, dir string) (release.Draft, error) {
+	f.log("prepare " + dir)
+	if f.prepareErr != nil {
+		return release.Draft{}, f.prepareErr
+	}
+	wt := filepath.Join(dir, repo.Key)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		return release.Draft{}, err
+	}
+	return release.Draft{Current: "1.7.8+72", Next: "1.7.9+73", LastTag: "v1.7.8+72", Changes: "- Add bonus screen",
+		Branch: "release/v1.7.9+73", Worktree: wt}, nil
+}
+
+func (f *fakeRelease) WriteBump(_ context.Context, wt, next string, n release.Notes) error {
+	f.mu.Lock()
+	f.notes = n
+	f.mu.Unlock()
+	f.log("bump " + next)
+	return nil
+}
+
+func (f *fakeRelease) Remove(_ context.Context, _ config.Repo, dir, branch string) error {
+	f.log("remove " + filepath.Base(dir) + " " + branch)
+	return nil
+}
+
+func (f *fakeRelease) PR(_ context.Context, _ config.Repo, url string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.pr[url]
+	if st == "" {
+		st = "OPEN"
+	}
+	if st == "MERGED" {
+		return st, f.mergeSHA, nil
+	}
+	return st, "", nil
+}
+
+func (f *fakeRelease) VersionAt(_ context.Context, _ config.Repo, sha string) (string, error) {
+	f.log("version-at " + sha)
+	return f.version, nil
+}
+
+func (f *fakeRelease) Tag(_ context.Context, _ config.Repo, tag, sha string) error {
+	f.log("tag " + tag + " " + sha)
+	return f.tagErr
+}
+
+func (f *fakeRelease) FindRun(_ context.Context, _ config.Repo, wf, tag string) (release.Run, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "find "+wf+" "+tag)
+	r, ok := f.runs[wf]
+	return r, ok, nil
+}
+
+func (f *fakeRelease) RunStatus(_ context.Context, _ config.Repo, id int64) (release.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("status %d", id))
+	return f.status[id], nil
+}
+
 type harness struct {
 	killed []int
 	e      *Engine
@@ -288,6 +381,7 @@ type harness struct {
 	ws     *fakeWS
 	p      *fakePub
 	apk    *fakeAPK
+	rel    *fakeRelease
 	st     *store.Store
 }
 
@@ -299,14 +393,18 @@ func newHarness(t *testing.T, script ...step) *harness {
 	}
 	t.Cleanup(func() { st.Close() })
 	h := &harness{c: &fakeClaude{script: script}, n: &fakeNotify{}, ws: &fakeWS{root: t.TempDir()}, p: &fakePub{closed: map[string]bool{}},
-		apk: &fakeAPK{name: "topmaster-1.7.8+72-arm64.apk", size: 1 << 20}, st: st}
+		apk: &fakeAPK{name: "topmaster-1.7.8+72-arm64.apk", size: 1 << 20}, st: st,
+		rel: &fakeRelease{pr: map[string]string{}, runs: map[string]release.Run{}, status: map[int64]release.Run{}}}
 	cfg := config.Config{
+		DataDir: t.TempDir(),
 		Repos: []config.Repo{{Key: "backend", Base: "staging", Host: "gitlab"}, {Key: "web", Base: "main", Host: "github"},
-			{Key: "mobile", Base: "main", Host: "github", APKWorkflow: "android-apk.yml"}},
-		Limits: config.Limits{MaxConcurrent: 2, DocTimeout: time.Minute, ImplTimeout: time.Minute, DocTurns: 10, ImplTurns: 10, FixAttempts: 3},
+			{Key: "mobile", Base: "main", Host: "github", APKWorkflow: "android-apk.yml",
+				ReleaseWorkflows: []string{"ios-release.yml", "android-release.yml"}}},
+		Limits: config.Limits{MaxConcurrent: 2, DocTimeout: time.Minute, ImplTimeout: time.Minute, DocTurns: 10, ImplTurns: 10, FixAttempts: 3,
+			ReleaseWatch: time.Hour},
 	}
 	n := 0
-	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, APK: h.apk, Cfg: cfg,
+	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, APK: h.apk, Release: h.rel, Cfg: cfg,
 		NewID:     func() string { n++; return fmt.Sprintf("sess-%d", n) },
 		KillGroup: func(pid int) { h.killed = append(h.killed, pid) }})
 	return h

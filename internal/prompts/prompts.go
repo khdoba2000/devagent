@@ -27,9 +27,13 @@ type Data struct {
 	Repos       []string // affected repos
 	Addendum    string   // approved addendum file (implement)
 	AddendumN   int      // addenda written so far
+	// release_notes only
+	Current string // version on the base branch
+	Next    string // version being released
+	LastTag string // previous release tag
 }
 
-// Render renders the named prompt: clarify, prd, spec, implement, fix, revise, interrupted.
+// Render renders the named prompt: clarify, prd, spec, implement, fix, revise, interrupted, release_notes.
 func Render(name string, d Data) (string, error) {
 	var b strings.Builder
 	if err := tmpl.ExecuteTemplate(&b, name+".tmpl", d); err != nil {

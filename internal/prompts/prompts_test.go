@@ -20,6 +20,23 @@ func TestRenderAll(t *testing.T) {
 	}
 }
 
+func TestReleaseNotes(t *testing.T) {
+	out, err := Render("release_notes", Data{TaskID: 5, Title: "Bonus", TaskDir: "/d/releases/R2",
+		Current: "1.7.8+72", Next: "1.7.9+73", LastTag: "v1.7.8+72"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"1.7.8+72", "1.7.9+73", "/d/releases/R2/changes.md", "v1.7.8+72", `T5 "Bonus"`, "```release-notes", "500 characters"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in\n%s", w, out)
+		}
+	}
+	out, _ = Render("release_notes", Data{TaskDir: "/d", Current: "1.0.0+1", Next: "1.0.1+2"})
+	if strings.Contains(out, "after task") || !strings.Contains(out, "no previous release tag") {
+		t.Errorf("no-task, no-tag variant:\n%s", out)
+	}
+}
+
 func TestContent(t *testing.T) {
 	d := Data{TaskID: 4, Description: "Give barbers a bonus", TaskDir: "/t/T4", Message: "home", Report: "LINTFAIL",
 		Repos: []string{"backend"}, AddendumN: 2}
