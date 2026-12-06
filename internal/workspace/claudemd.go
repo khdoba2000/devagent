@@ -10,7 +10,7 @@ import (
 )
 
 var roles = map[string]string{
-	"backend": "Go monolith API (PostgreSQL, Redis). Swagger docs in `backend/api/docs/`. MRs target `staging`.",
+	"backend": "Go monolith API (PostgreSQL, Redis). Swagger docs in `backend/api/docs/`. devagent opens its MRs into `main`.",
 	"web":     "Next.js 14 web app. Calls the backend through its own `/api` proxy routes.",
 	"mobile":  "Flutter app (client + barber roles). Calls the backend HTTP API via Chopper services.",
 }

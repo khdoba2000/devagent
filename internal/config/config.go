@@ -70,7 +70,7 @@ func Load() (Config, error) {
 		Repos: []Repo{
 			{
 				Key: "backend", Path: envOr("BACKEND_PATH", filepath.Join(src, "monolith")),
-				Base: "staging", Host: "gitlab",
+				Base: "main", Host: "gitlab",
 				Checks: [][]string{{"make", "unit-tests"}},
 			},
 			{

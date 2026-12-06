@@ -34,7 +34,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("keys %v", keys)
 	}
 	b, _ := c.Repo("backend")
-	if b.Base != "staging" || b.Host != "gitlab" {
+	if b.Base != "main" || b.Host != "gitlab" {
 		t.Fatalf("backend %+v", b)
 	}
 	w, _ := c.Repo("web")

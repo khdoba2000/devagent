@@ -36,7 +36,7 @@ Success: I send a task description, answer a few questions, reply "approve" twic
 
 | Repo | Local path | Host | Base branch | PR target | Checks |
 |---|---|---|---|---|---|
-| backend `monolith` | `~/go/src/gitlab.com/barbertop/monolith` | GitLab `barbertopuz/backend/monolith` | `staging` | MR to `staging` | `make unit-tests` (and `make vet`) |
+| backend `monolith` | `~/go/src/gitlab.com/barbertop/monolith` | GitLab `barbertopuz/backend/monolith` | `main` | MR to `main` (owner's decision, 2026-12-06; overrides the repo's "MRs target staging" rule for devagent) | `make unit-tests` (and `make vet`) |
 | web `topmaster-web` | `~/go/src/gitlab.com/barbertop/topmaster-web` | GitHub `khdoba2000/topmaster_web` | `main` | PR to `main` | `npm run lint`, `npm run test`, `npm run build` |
 | mobile `topmaster_mobile` | `~/go/src/gitlab.com/barbertop/topmaster_mobile` | GitHub `khdoba2000/topmaster_mobile` | `main` | PR to `main` | `fvm flutter analyze` (tests are placeholders); `make build_runner` when models/DI/freezed/Chopper change |
 
@@ -87,7 +87,7 @@ clarify → prd_draft → [await prd approval] → spec_draft → [await spec ap
 
 - Gates are bot state. The bot only starts an implementing run after it recorded my `approve` for the spec.
 - Permissions per phase come from CLI flags (`--allowedTools` / `--disallowedTools` / `--permission-mode`). Clarify, PRD and spec runs have no edit tools outside the task's doc dir and no Bash beyond read-only commands. Implementing runs may edit and run an allowlist of commands (`go`, `make`, `npm`, `npx`, `fvm`, `dart`, `flutter`, `git` except push/merge/reset of other branches). `git push`, `gh`, `glab` are always denied to the agent.
-- **The bot, not the agent, pushes and opens MRs/PRs**, with `glab mr create --target-branch staging` and `gh pr create --base main`. The MR/PR body is the PRD summary plus the spec, with a link back to nothing (I have it in Telegram).
+- **The bot, not the agent, pushes and opens MRs/PRs**, with `glab mr create --target-branch main` and `gh pr create --base main`. The MR/PR body is the PRD summary plus the spec, with a link back to nothing (I have it in Telegram).
 - The bot tracks one Claude `session_id` per task and resumes it across phases, so the agent keeps context from clarify through revisions.
 
 ### Sealed runs (decided)
@@ -100,7 +100,7 @@ clarify → prd_draft → [await prd approval] → spec_draft → [await spec ap
 - A follow-up that would touch a repo not in the spec's affected list, or change the API contract between repos, needs a gate: the agent writes a short spec addendum (`spec-addendum-<n>.md`), the bot posts it, and work waits for my `approve`. The bot detects a new affected repo itself; the agent flags API-contract changes with a structured marker. During an ungated revision run, edits are limited to the already-affected worktrees.
 
 ### Workspace and isolation
-- Per task: `<data>/tasks/T<n>/` containing `prd.md`, `spec.md`, run logs, and one git worktree per affected repo (`monolith/`, `web/`, `mobile/`), created from the freshly fetched base branch (`origin/staging` for monolith, `origin/main` for the others) on branch `agent/T<n>-<slug>`.
+- Per task: `<data>/tasks/T<n>/` containing `prd.md`, `spec.md`, run logs, and one git worktree per affected repo (`monolith/`, `web/`, `mobile/`), created from the freshly fetched base branch (`origin/main` for all three) on branch `agent/T<n>-<slug>`.
 - Clarify/PRD/spec runs use a read-only view of the three repos: worktrees created at the start of the task (cheap) so they read current base-branch code, not my checkouts.
 - The bot writes a workspace `CLAUDE.md` in the task dir that names the three repos, their roles, how they talk (mobile and web call the monolith HTTP API; Swagger in `monolith/api/docs/`), and that each repo's own CLAUDE.md applies inside it.
 - `topmaster-web/.env` is copied into the web worktree, and `topmaster_mobile/.fvmrc` (gitignored, pins the Flutter version for `fvm`) into the mobile worktree. Nothing else untracked is copied. Mobile generated files are committed, so `flutter analyze` works without running `build_runner` first.

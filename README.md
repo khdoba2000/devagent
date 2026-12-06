@@ -2,7 +2,7 @@
 
 A Telegram bot on your Mac. You give it a task, and headless Claude Code works through it:
 clarify → PRD → **approve** → spec → **approve** → implement → checks → MRs/PRs.
-It covers the TopMaster backend (GitLab MR to `staging`) and web and mobile (GitHub PR to `main`).
+It covers the TopMaster backend (GitLab MR to `main`) and web and mobile (GitHub PR to `main`).
 You review and merge. The agent never pushes or merges.
 
 Design: `docs/superpowers/specs/2026-12-05-devagent-design.md`. CLI details: `docs/cli-notes.md`.
@@ -45,6 +45,6 @@ A step that was cut off resumes on the next start.
   While implementing, its edit tools reach only the affected repos' worktrees, and the commands `git push`, `gh` and `glab` are denied.
 - This is not a sandbox. While implementing, the agent may run `go`, `make`, `npm` and `npx`, which can execute arbitrary code.
   As a backstop, the agent's environment points `origin`'s push URL at nowhere and drops `SSH_AUTH_SOCK`, `GH_TOKEN` and `GITLAB_TOKEN`.
-  **Protect `staging` and `main` on GitLab and GitHub** so a push can never land there directly.
+  **Protect `main` (and `staging`) on GitLab and `main` on GitHub** so a push can never land there directly.
 - Work happens in git worktrees under `~/.devagent/tasks/T<n>/`. Your normal checkouts are never switched or modified.
 - Only your Telegram user, in the configured group, is served.
