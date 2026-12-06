@@ -27,6 +27,8 @@ func WriteClaudeMD(taskDir string, repos []config.Repo) error {
 Mobile and web both call the backend HTTP API, whose contract is documented with Swagger in ` + "`backend/api/docs/`" + `.
 When a change touches the API, keep backend, web and mobile consistent with each other.
 
+Start with the feature map ` + "`backend/docs/features/INDEX.md`" + `: one line per feature with where it lives in each repository, and a short file per feature. Read only the feature files the task needs instead of exploring the code from scratch.
+
 Each repository has its own CLAUDE.md with rules that apply inside it. Read it before changing that repository.
 
 Never push, merge, switch branches or open merge/pull requests: the bot does that after checks pass.

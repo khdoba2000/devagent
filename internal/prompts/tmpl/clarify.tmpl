@@ -2,7 +2,7 @@ You are starting task T{{.TaskID}}. The owner of TopMaster (a barbershop booking
 """
 {{.Description}}
 """
-Read the code you need in the worktrees under {{.TaskDir}} (see CLAUDE.md there) to understand how things work today.
+Start with {{.TaskDir}}/backend/docs/features/INDEX.md and the feature files it points to, then read only the code you need in the worktrees under {{.TaskDir}} (see CLAUDE.md there) to understand how things work today.
 Your job in this step is only to clarify the task. Do not write code or documents yet.
 Ask the owner the questions whose answers would change what gets built — at most 5 at a time, numbered, short, in plain language. Propose a default for each when you can.
 {{template "message" .}}

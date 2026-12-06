@@ -168,7 +168,7 @@ func TestWriteClaudeMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
-	for _, s := range []string{"backend/", "web/", "mobile/", "api/docs/", "CLAUDE.md"} {
+	for _, s := range []string{"backend/", "web/", "mobile/", "api/docs/", "CLAUDE.md", "backend/docs/features/INDEX.md"} {
 		if !strings.Contains(string(b), s) {
 			t.Errorf("missing %q", s)
 		}
