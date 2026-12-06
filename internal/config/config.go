@@ -21,6 +21,9 @@ type Repo struct {
 	Checks    [][]string
 	Setup     [][]string
 	CopyFiles []string // untracked files copied from the checkout into worktrees
+	// APKWorkflow is the GitHub Actions workflow file that builds a test APK of a branch
+	// (mobile only). Empty: devagent doesn't offer test APKs.
+	APKWorkflow string
 }
 
 // Limits bounds what agent runs may consume.
@@ -32,6 +35,7 @@ type Limits struct {
 	ImplTurns     int
 	FixAttempts   int
 	PollEvery     time.Duration
+	APKTimeout    time.Duration // a test APK build, from start to file in hand
 }
 
 // Config is the whole runtime configuration.
@@ -67,6 +71,7 @@ func Load() (Config, error) {
 			ImplTurns:     400,
 			FixAttempts:   3,
 			PollEvery:     15 * time.Minute,
+			APKTimeout:    45 * time.Minute,
 		},
 		Repos: []Repo{
 			{
@@ -84,9 +89,10 @@ func Load() (Config, error) {
 			{
 				Key: "mobile", Path: envOr("MOBILE_PATH", filepath.Join(src, "topmaster_mobile")),
 				Base: "main", Host: "github",
-				Checks:    [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}},
-				Setup:     [][]string{{"fvm", "flutter", "pub", "get"}},
-				CopyFiles: []string{".fvmrc"},
+				Checks:      [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}},
+				Setup:       [][]string{{"fvm", "flutter", "pub", "get"}},
+				CopyFiles:   []string{".fvmrc"},
+				APKWorkflow: envDefault("MOBILE_APK_WORKFLOW", "android-apk.yml"),
 			},
 			{
 				// devagent itself. A change takes effect only after the owner merges it and restarts the bot.
@@ -138,6 +144,14 @@ func envOr(k, def string) string {
 		v = filepath.Join(os.Getenv("HOME"), v[1:])
 	}
 	return v
+}
+
+// envDefault returns the variable if it is set (even to ""), else def.
+func envDefault(k, def string) string {
+	if v, ok := os.LookupEnv(k); ok {
+		return strings.TrimSpace(v)
+	}
+	return def
 }
 
 func envInt(k string) (int64, error) {

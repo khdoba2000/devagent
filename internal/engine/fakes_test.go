@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/barbertop/devagent/internal/apk"
 	"gitlab.com/barbertop/devagent/internal/claude"
 	"gitlab.com/barbertop/devagent/internal/config"
 	"gitlab.com/barbertop/devagent/internal/store"
@@ -78,11 +79,22 @@ type sent struct {
 }
 
 type fakeNotify struct {
-	mu     sync.Mutex
-	topics []string
-	sends  []sent
-	files  []string
+	mu       sync.Mutex
+	topics   []string
+	sends    []sent
+	files    []string
+	captions []string
+	buttons  []sent // text|label|data
 }
+
+func (n *fakeNotify) SendButton(_ context.Context, thread int, text, label, data string) (int, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.buttons = append(n.buttons, sent{thread, text + "|" + label + "|" + data})
+	return 1000 + len(n.buttons), nil
+}
+
+func (n *fakeNotify) nButtons() int { n.mu.Lock(); defer n.mu.Unlock(); return len(n.buttons) }
 
 func (n *fakeNotify) CreateTopic(_ context.Context, name string) (int, error) {
 	n.mu.Lock()
@@ -104,8 +116,53 @@ func (n *fakeNotify) SendFile(_ context.Context, thread int, path, caption strin
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.files = append(n.files, filepath.Base(path))
+	n.captions = append(n.captions, caption)
 	return nil
 }
+
+// fakeAPK is a scripted APKBuilder. Download writes an APK of size bytes named name.
+type fakeAPK struct {
+	mu       sync.Mutex
+	starts   []string // branches
+	startErr error
+	waitErr  error
+	block    chan struct{} // Wait blocks on this (or ctx) when set
+	name     string
+	size     int64
+}
+
+func (f *fakeAPK) Start(_ context.Context, repo config.Repo, branch string) (apk.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.starts = append(f.starts, repo.Key+" "+branch)
+	if f.startErr != nil {
+		return apk.Run{}, f.startErr
+	}
+	return apk.Run{ID: 7, URL: "https://gh/run/7"}, nil
+}
+
+func (f *fakeAPK) Wait(ctx context.Context, _ config.Repo, _ apk.Run) error {
+	if f.block != nil {
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return f.waitErr
+}
+
+func (f *fakeAPK) Download(_ context.Context, _ config.Repo, _ apk.Run, dir string) (string, error) {
+	p := filepath.Join(dir, f.name)
+	fh, err := os.Create(p)
+	if err != nil {
+		return "", err
+	}
+	defer fh.Close()
+	return p, fh.Truncate(f.size)
+}
+
+func (f *fakeAPK) nStarts() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.starts) }
 
 // said reports whether any message in thread contains s.
 func (n *fakeNotify) said(thread int, s string) bool {
@@ -210,6 +267,7 @@ type harness struct {
 	n      *fakeNotify
 	ws     *fakeWS
 	p      *fakePub
+	apk    *fakeAPK
 	st     *store.Store
 }
 
@@ -220,13 +278,15 @@ func newHarness(t *testing.T, script ...step) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	h := &harness{c: &fakeClaude{script: script}, n: &fakeNotify{}, ws: &fakeWS{root: t.TempDir()}, p: &fakePub{closed: map[string]bool{}}, st: st}
+	h := &harness{c: &fakeClaude{script: script}, n: &fakeNotify{}, ws: &fakeWS{root: t.TempDir()}, p: &fakePub{closed: map[string]bool{}},
+		apk: &fakeAPK{name: "topmaster-1.7.8+72-arm64.apk", size: 1 << 20}, st: st}
 	cfg := config.Config{
-		Repos:  []config.Repo{{Key: "backend", Base: "staging", Host: "gitlab"}, {Key: "web", Base: "main", Host: "github"}, {Key: "mobile", Base: "main", Host: "github"}},
+		Repos: []config.Repo{{Key: "backend", Base: "staging", Host: "gitlab"}, {Key: "web", Base: "main", Host: "github"},
+			{Key: "mobile", Base: "main", Host: "github", APKWorkflow: "android-apk.yml"}},
 		Limits: config.Limits{MaxConcurrent: 2, DocTimeout: time.Minute, ImplTimeout: time.Minute, DocTurns: 10, ImplTurns: 10, FixAttempts: 3},
 	}
 	n := 0
-	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, Cfg: cfg,
+	h.e = New(Deps{Store: st, Claude: h.c, WS: h.ws, Pub: h.p, Notify: h.n, APK: h.apk, Cfg: cfg,
 		NewID:     func() string { n++; return fmt.Sprintf("sess-%d", n) },
 		KillGroup: func(pid int) { h.killed = append(h.killed, pid) }})
 	return h
