@@ -164,6 +164,26 @@ func (f *fakeAPK) Download(_ context.Context, _ config.Repo, _ apk.Run, dir stri
 
 func (f *fakeAPK) nStarts() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.starts) }
 
+// fakeShare is a scripted APKSharer.
+type fakeShare struct {
+	mu      sync.Mutex
+	uploads []string // "T<id> <file name>"
+	err     error
+	ttl     time.Duration
+}
+
+func (s *fakeShare) Upload(_ context.Context, taskID int64, path string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.uploads = append(s.uploads, fmt.Sprintf("T%d %s", taskID, filepath.Base(path)))
+	if s.err != nil {
+		return "", s.err
+	}
+	return "https://s3.example/apk?sig=1", nil
+}
+
+func (s *fakeShare) TTL() time.Duration { return s.ttl }
+
 // said reports whether any message in thread contains s.
 func (n *fakeNotify) said(thread int, s string) bool {
 	n.mu.Lock()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"gitlab.com/barbertop/devagent/internal/task"
 )
@@ -118,6 +119,65 @@ func TestBuildAPKTooBig(t *testing.T) {
 	h.e.Wait()
 	if len(h.n.files) != 0 || !h.n.said(7, "51 MB, over Telegram's 50 MB limit. Download it from: https://gh/run/7") {
 		t.Fatalf("files %v sends %v", h.n.files, h.n.sends)
+	}
+}
+
+func TestBuildAPKTooBigSharesLink(t *testing.T) {
+	h := newHarness(t)
+	tk := reachReview(t, h, "mobile")
+	share := &fakeShare{ttl: 7 * 24 * time.Hour}
+	h.e.d.Share = share
+	h.apk.size = 63 << 20
+	h.e.BuildAPK(ctx, 7)
+	h.e.Wait()
+	if len(h.n.files) != 0 {
+		t.Fatalf("sent a file: %v", h.n.files)
+	}
+	if len(share.uploads) != 1 || share.uploads[0] != "T1 topmaster-1.7.8+72-arm64.apk" {
+		t.Fatalf("uploads %v", share.uploads)
+	}
+	want := "T1 · " + tk.Branch + " · v1.7.8+72 — 63 MB, too big for Telegram. Download (link valid 7 days): https://s3.example/apk?sig=1"
+	if !h.n.said(7, want) {
+		t.Fatalf("sends %v", h.n.sends)
+	}
+}
+
+func TestBuildAPKTooBigUploadFails(t *testing.T) {
+	h := newHarness(t)
+	reachReview(t, h, "mobile")
+	h.e.d.Share = &fakeShare{err: errors.New("upload: 403 Forbidden: AccessDenied"), ttl: time.Hour}
+	h.apk.size = 51 << 20
+	h.e.BuildAPK(ctx, 7)
+	h.e.Wait()
+	want := "51 MB, over Telegram's 50 MB limit, and uploading it failed: upload: 403 Forbidden: AccessDenied\nDownload it from: https://gh/run/7"
+	if len(h.n.files) != 0 || !h.n.said(7, want) {
+		t.Fatalf("files %v sends %v", h.n.files, h.n.sends)
+	}
+}
+
+func TestSmallAPKNotUploaded(t *testing.T) {
+	h := newHarness(t)
+	reachReview(t, h, "mobile")
+	share := &fakeShare{ttl: time.Hour}
+	h.e.d.Share = share
+	h.e.BuildAPK(ctx, 7)
+	h.e.Wait()
+	if len(h.n.files) != 1 || len(share.uploads) != 0 {
+		t.Fatalf("files %v uploads %v", h.n.files, share.uploads)
+	}
+}
+
+func TestLinkLife(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		7 * 24 * time.Hour: "7 days",
+		24 * time.Hour:     "1 day",
+		36 * time.Hour:     "36 hours",
+		time.Hour:          "1 hour",
+		90 * time.Minute:   "2 hours",
+	} {
+		if got := linkLife(d); got != want {
+			t.Errorf("linkLife(%v) = %q, want %q", d, got, want)
+		}
 	}
 }
 

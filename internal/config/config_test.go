@@ -133,6 +133,48 @@ func TestAPKWorkflow(t *testing.T) {
 	}
 }
 
+func TestAPKShare(t *testing.T) {
+	setRequired(t)
+	for _, k := range []string{"APK_S3_BUCKET", "APK_S3_REGION", "APK_S3_ENDPOINT", "APK_LINK_TTL"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("APK_S3_ACCESS_KEY_ID", "")
+	t.Setenv("APK_S3_SECRET_ACCESS_KEY", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APKShare.Bucket != "" || c.APKShare.TTL != 7*24*time.Hour {
+		t.Fatalf("default %+v", c.APKShare)
+	}
+
+	t.Setenv("APK_S3_BUCKET", "topmaster-test-apks")
+	t.Setenv("APK_S3_REGION", "eu-central-1")
+	t.Setenv("APK_S3_ENDPOINT", "https://s3.example.com")
+	t.Setenv("APK_S3_ACCESS_KEY_ID", "AKID")
+	t.Setenv("APK_S3_SECRET_ACCESS_KEY", "SECRET")
+	t.Setenv("APK_LINK_TTL", "48h")
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	want := APKShare{Bucket: "topmaster-test-apks", Region: "eu-central-1", Endpoint: "https://s3.example.com",
+		AccessKey: "AKID", SecretKey: "SECRET", TTL: 48 * time.Hour}
+	if c.APKShare != want {
+		t.Fatalf("got %+v", c.APKShare)
+	}
+	// Agent runs inherit the bot's environment: the keys must be gone from it.
+	for _, k := range []string{"APK_S3_ACCESS_KEY_ID", "APK_S3_SECRET_ACCESS_KEY"} {
+		if _, ok := os.LookupEnv(k); ok {
+			t.Fatalf("%s still in the environment", k)
+		}
+	}
+
+	t.Setenv("APK_LINK_TTL", "a week")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "APK_LINK_TTL") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 // Paths in .env are often written with ~, which godotenv does not expand.
 func TestTildeExpanded(t *testing.T) {
 	setRequired(t)

@@ -38,6 +38,17 @@ type Limits struct {
 	APKTimeout    time.Duration // a test APK build, from start to file in hand
 }
 
+// APKShare says where test APKs too big for Telegram are uploaded (see package apkshare).
+// An empty Bucket means they are not uploaded.
+type APKShare struct {
+	Bucket    string
+	Region    string
+	Endpoint  string
+	AccessKey string
+	SecretKey string
+	TTL       time.Duration
+}
+
 // Config is the whole runtime configuration.
 type Config struct {
 	BotToken       string
@@ -49,7 +60,12 @@ type Config struct {
 	ClaudeBin      string
 	Repos          []Repo
 	Limits         Limits
+	APKShare       APKShare
 }
+
+// apkShareSecrets are removed from the process environment once read: agent runs inherit the
+// bot's environment, and they must never see these.
+var apkShareSecrets = []string{"APK_S3_ACCESS_KEY_ID", "APK_S3_SECRET_ACCESS_KEY"}
 
 // Load reads configuration from the environment, loading .env first if present.
 func Load() (Config, error) {
@@ -101,6 +117,24 @@ func Load() (Config, error) {
 				Checks: [][]string{{"go", "vet", "./..."}, {"go", "test", "-count=1", "./..."}},
 			},
 		},
+	}
+	c.APKShare = APKShare{
+		Bucket:    strings.TrimSpace(os.Getenv("APK_S3_BUCKET")),
+		Region:    strings.TrimSpace(os.Getenv("APK_S3_REGION")),
+		Endpoint:  strings.TrimSpace(os.Getenv("APK_S3_ENDPOINT")),
+		AccessKey: strings.TrimSpace(os.Getenv("APK_S3_ACCESS_KEY_ID")),
+		SecretKey: strings.TrimSpace(os.Getenv("APK_S3_SECRET_ACCESS_KEY")),
+		TTL:       7 * 24 * time.Hour,
+	}
+	for _, k := range apkShareSecrets {
+		_ = os.Unsetenv(k)
+	}
+	if v := strings.TrimSpace(os.Getenv("APK_LINK_TTL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("APK_LINK_TTL: want a duration like 168h, got %q", v)
+		}
+		c.APKShare.TTL = d
 	}
 	// Both must be absolute: claude runs with the task dir as cwd, and permission rules use absolute paths.
 	for _, p := range []*string{&c.AgentSettings, &c.DataDir} {
