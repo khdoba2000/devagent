@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"gitlab.com/barbertop/devagent/internal/apk"
 	"gitlab.com/barbertop/devagent/internal/claude"
 	"gitlab.com/barbertop/devagent/internal/config"
 	"gitlab.com/barbertop/devagent/internal/marker"
@@ -33,6 +34,15 @@ type Notifier interface {
 	Send(ctx context.Context, threadID int, text string) (msgID int, err error)
 	Edit(ctx context.Context, threadID, msgID int, text string) error
 	SendFile(ctx context.Context, threadID int, path, caption string) error
+	// SendButton sends text with one inline button; tapping it sends data back (see BuildAPK).
+	SendButton(ctx context.Context, threadID int, text, label, data string) (msgID int, err error)
+}
+
+// APKBuilder builds test APKs of a branch in CI (see package apk).
+type APKBuilder interface {
+	Start(ctx context.Context, repo config.Repo, branch string) (apk.Run, error)
+	Wait(ctx context.Context, repo config.Repo, run apk.Run) error
+	Download(ctx context.Context, repo config.Repo, run apk.Run, dir string) (string, error)
 }
 
 // Workspace manages task dirs and worktrees (see package workspace).
@@ -59,6 +69,7 @@ type Deps struct {
 	WS     Workspace
 	Pub    Publisher
 	Notify Notifier
+	APK    APKBuilder // nil: test APKs are not offered
 	Cfg    config.Config
 	NewID  func() string // new Claude session ids; defaults to random UUIDs
 	// KillGroup kills a claude process group left over from a crashed bot; defaults to killStaleClaude.
@@ -72,6 +83,14 @@ const (
 	MsgClosed           = "This task is closed. Start a new one with /new in General."
 	MsgNoTask           = "There's no task in this topic. Start one with /new in General."
 	msgApproveHint      = "Reply `approve`, or tell me what to change."
+
+	MsgAPKOffer      = "Build a test APK of this branch?"
+	MsgAPKLabel      = "📦 Build APK"
+	APKButtonData    = "apk"
+	MsgAPKNotNow     = "A test APK can be built only when this task's mobile changes are pushed and waiting for review."
+	MsgAPKRunning    = "An APK build for this task is already running."
+	apkMaxBytes      = 50 << 20 // Telegram's limit for files sent by bots
+	apkMobileRepoKey = "mobile"
 )
 
 // Engine is safe for concurrent use. All task reads-modify-writes happen under mu;
@@ -81,6 +100,7 @@ type Engine struct {
 	mu      sync.Mutex
 	sem     chan struct{}
 	cancels map[int64]context.CancelFunc
+	apks    map[int64]bool // tasks with a test APK build running (in memory only)
 	wg      sync.WaitGroup
 	base    context.Context
 	stop    context.CancelFunc
@@ -99,7 +119,7 @@ func New(d Deps) *Engine {
 		n = 1
 	}
 	base, stop := context.WithCancel(context.Background())
-	return &Engine{d: d, sem: make(chan struct{}, n), cancels: map[int64]context.CancelFunc{}, base: base, stop: stop}
+	return &Engine{d: d, sem: make(chan struct{}, n), cancels: map[int64]context.CancelFunc{}, apks: map[int64]bool{}, base: base, stop: stop}
 }
 
 // Wait blocks until no background work is running.
@@ -571,7 +591,116 @@ func (e *Engine) notify(t *task.Task, in info) {
 		}
 		b.WriteString("\nReply here to request changes, or /done when finished.")
 		e.send(t.ThreadID, b.String())
+		if _, ok := e.apkRepo(*t); ok {
+			_, _ = e.d.Notify.SendButton(e.base, t.ThreadID, MsgAPKOffer, MsgAPKLabel, APKButtonData)
+		}
 	}
+}
+
+// apkRepo returns the mobile repo if a test APK of t's branch can be built now:
+// t is in review with its mobile changes pushed, and the feature is configured.
+func (e *Engine) apkRepo(t task.Task) (config.Repo, bool) {
+	repo, ok := e.d.Cfg.Repo(apkMobileRepoKey)
+	if !ok || repo.APKWorkflow == "" || e.d.APK == nil {
+		return repo, false
+	}
+	if t.Phase != task.Review || !contains(t.AffectedRepos, apkMobileRepoKey) || t.PRURLs[apkMobileRepoKey] == "" {
+		return repo, false
+	}
+	return repo, true
+}
+
+// BuildAPK builds a test APK of the task's mobile branch in CI and posts it to the topic.
+// The owner asks for it with the button offered at review, or with /apk.
+func (e *Engine) BuildAPK(ctx context.Context, threadID int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t, err := e.d.Store.ByThread(threadID)
+	if errors.Is(err, store.ErrNotFound) {
+		e.send(threadID, MsgNoTask)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	repo, ok := e.apkRepo(t)
+	switch {
+	case t.Phase.Terminal():
+		e.send(threadID, MsgClosed)
+	case !ok:
+		e.send(threadID, MsgAPKNotNow)
+	case e.apks[t.ID]:
+		e.send(threadID, MsgAPKRunning)
+	default:
+		e.apks[t.ID] = true
+		e.goAPK(t, repo)
+	}
+	return nil
+}
+
+// goAPK runs one test APK build in the background. It is not tied to the task's cancel func
+// (a revision run may own that) and stops only on shutdown or APKTimeout. Caller holds mu.
+func (e *Engine) goAPK(t task.Task, repo config.Repo) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer func() {
+			e.mu.Lock()
+			delete(e.apks, t.ID)
+			e.mu.Unlock()
+		}()
+		timeout := e.d.Cfg.Limits.APKTimeout
+		if timeout <= 0 {
+			timeout = 45 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(e.base, timeout)
+		defer cancel()
+		say := func(text string) {
+			if e.base.Err() == nil { // shutting down: say nothing
+				e.send(t.ThreadID, text)
+			}
+		}
+		run, err := e.d.APK.Start(ctx, repo, t.Branch)
+		if err != nil {
+			say("Couldn't start the APK build: " + err.Error())
+			return
+		}
+		say(fmt.Sprintf("Building a test APK of %s… %s", t.Branch, run.URL))
+		if err := e.d.APK.Wait(ctx, repo, run); err != nil {
+			say("APK build failed: " + err.Error() + "\nLog: " + run.URL)
+			return
+		}
+		dir, err := os.MkdirTemp("", "devagent-apk-*")
+		if err != nil {
+			say("APK built, but I couldn't make a temp dir: " + err.Error() + "\nDownload it from: " + run.URL)
+			return
+		}
+		defer os.RemoveAll(dir)
+		path, err := e.d.APK.Download(ctx, repo, run, dir)
+		if err != nil {
+			say("APK built, but downloading it failed: " + err.Error() + "\nDownload it from: " + run.URL)
+			return
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			say("APK built, but I can't read it: " + err.Error() + "\nDownload it from: " + run.URL)
+			return
+		}
+		if fi.Size() > apkMaxBytes {
+			say(fmt.Sprintf("The APK is %d MB, over Telegram's 50 MB limit. Download it from: %s", (fi.Size()+(1<<20)-1)>>20, run.URL))
+			return
+		}
+		caption := fmt.Sprintf("T%d · %s", t.ID, t.Branch)
+		if v := apk.VersionFromName(path); v != "" {
+			caption += " · v" + v
+		}
+		if e.base.Err() != nil {
+			return
+		}
+		if err := e.d.Notify.SendFile(e.base, t.ThreadID, path, caption); err != nil {
+			say("Couldn't send the APK: " + err.Error() + "\nDownload it from: " + run.URL)
+		}
+	}()
 }
 
 // goChecks runs the affected repos' checks in the background.

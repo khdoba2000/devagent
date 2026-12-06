@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"gitlab.com/barbertop/devagent/internal/apk"
 	"gitlab.com/barbertop/devagent/internal/claude"
 	"gitlab.com/barbertop/devagent/internal/config"
 	"gitlab.com/barbertop/devagent/internal/engine"
@@ -59,6 +60,7 @@ func main() {
 		WS:     workspace.New(cfg.DataDir, cfg.Repos, ex),
 		Pub:    publish.New(ex),
 		Notify: bot,
+		APK:    apk.New(ex),
 		Cfg:    cfg,
 	})
 	bot.SetEngine(engineAPI{eng})

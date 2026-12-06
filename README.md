@@ -16,6 +16,7 @@ Design: `docs/superpowers/specs/2026-12-05-devagent-design.md`. CLI details: `do
 4. `cp .env.example .env` and fill it in. `SUPERPOWERS_PLUGIN_DIR` is the folder under
    `~/.claude/plugins/cache/claude-plugins-official/superpowers/` for the installed version.
 5. Make sure `claude`, `git`, `glab`, `gh`, `npm` and `fvm` work in your shell and are logged in.
+   For test APKs, `gh` must be able to run workflows: `gh auth status` should list the `workflow` scope (`gh auth refresh -s workflow`).
 
 ## Run
 
@@ -35,6 +36,10 @@ A step that was cut off resumes on the next start.
   or describe what to change. `/status`, `/cancel` and `/done` also work.
 - After the MRs/PRs are open, more messages in the topic become revisions. Small ones are pushed to the same branches.
   If one needs another repo or changes the API, the agent writes a spec addendum and waits for `approve`.
+- When a task that changes the mobile app is ready for review, the bot offers **📦 Build APK**. Tapping it (or sending `/apk` in the topic)
+  runs the mobile repo's `android-apk.yml` workflow on the task branch and posts the APK (arm64, production backend, debug-signed) to the topic.
+  If the build fails you get the log link; if the APK is over 50 MB, a download link. Actions in the APK are real (bookings, SMS, payments).
+  Set `MOBILE_APK_WORKFLOW=` (empty) in `.env` to turn the offer off.
 - A task closes on its own once all its MRs/PRs are merged or closed (checked every 15 minutes), or when you send `/done`.
 
 ## Safety

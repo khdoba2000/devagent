@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -103,6 +104,32 @@ func TestDataDirMadeAbsolute(t *testing.T) {
 	}
 	if !filepath.IsAbs(c.DataDir) || filepath.Base(c.DataDir) != "data" {
 		t.Fatalf("datadir %q", c.DataDir)
+	}
+}
+
+func TestAPKWorkflow(t *testing.T) {
+	setRequired(t)
+	t.Setenv("MOBILE_APK_WORKFLOW", "")
+	os.Unsetenv("MOBILE_APK_WORKFLOW") // t.Setenv restores it afterwards
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := c.Repo("mobile")
+	if m.APKWorkflow != "android-apk.yml" || c.Limits.APKTimeout != 45*time.Minute {
+		t.Fatalf("default %q %v", m.APKWorkflow, c.Limits.APKTimeout)
+	}
+	for _, k := range []string{"backend", "web", "devagent"} {
+		if r, _ := c.Repo(k); r.APKWorkflow != "" {
+			t.Fatalf("%s has an APK workflow", k)
+		}
+	}
+	t.Setenv("MOBILE_APK_WORKFLOW", "") // set but empty turns the offer off
+	if c, err = Load(); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = c.Repo("mobile"); m.APKWorkflow != "" {
+		t.Fatalf("not disabled: %q", m.APKWorkflow)
 	}
 }
 

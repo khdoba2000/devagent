@@ -28,12 +28,36 @@ func TestRoute(t *testing.T) {
 		{"topic done", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/done@devagent_bot"}, true, Command{Kind: "done", ThreadID: 55}},
 		{"topic status", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/status"}, true, Command{Kind: "status", ThreadID: 55}},
 		{"new inside topic", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/new x"}, true, Command{Kind: "usage", ThreadID: 55}},
+		{"topic apk", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/apk"}, true, Command{Kind: "apk", ThreadID: 55}},
+		{"apk in general", Update{UserID: owner, ChatID: group, Text: "/apk"}, true, Command{Kind: "usage"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := Route(c.u, owner, group)
 			if ok != c.ok || (ok && got != c.want) {
 				t.Fatalf("got %+v %v, want %+v %v", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+func TestRouteCallback(t *testing.T) {
+	cases := []struct {
+		name string
+		u    Update
+		ok   bool
+	}{
+		{"owner taps apk", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "apk"}, true},
+		{"stranger", Update{UserID: 7, ChatID: group, ThreadID: 55, Text: "apk"}, false},
+		{"other chat", Update{UserID: owner, ChatID: 5, ThreadID: 55, Text: "apk"}, false},
+		{"general", Update{UserID: owner, ChatID: group, Text: "apk"}, false},
+		{"unknown button", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "rm -rf"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := RouteCallback(c.u, owner, group)
+			if ok != c.ok || (ok && got != (Command{Kind: "apk", ThreadID: 55})) {
+				t.Fatalf("got %+v %v", got, ok)
 			}
 		})
 	}

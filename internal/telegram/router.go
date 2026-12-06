@@ -11,7 +11,7 @@ type Update struct {
 	Text     string
 }
 
-// Command is what the owner asked for. Kind: new, message, status, tasks, cancel, done, usage.
+// Command is what the owner asked for. Kind: new, message, status, tasks, cancel, done, apk, usage.
 type Command struct {
 	Kind     string
 	ThreadID int
@@ -54,7 +54,7 @@ func Route(u Update, ownerID, groupID int64) (Command, bool) {
 		return c, true
 	}
 	switch cmd {
-	case "status", "cancel", "done":
+	case "status", "cancel", "done", "apk":
 		c.Kind = cmd
 	case "":
 		c.Kind, c.Arg = "message", text
@@ -62,4 +62,17 @@ func Route(u Update, ownerID, groupID int64) (Command, bool) {
 		c.Kind = "usage"
 	}
 	return c, true
+}
+
+// RouteCallback decides what an inline-button tap means. false: not from the owner in the
+// task group, outside a task topic, or an unknown button; ignore it.
+func RouteCallback(u Update, ownerID, groupID int64) (Command, bool) {
+	if u.UserID != ownerID || u.ChatID != groupID || u.ThreadID == 0 {
+		return Command{}, false
+	}
+	switch strings.TrimSpace(u.Text) {
+	case "apk":
+		return Command{Kind: "apk", ThreadID: u.ThreadID}, true
+	}
+	return Command{}, false
 }
