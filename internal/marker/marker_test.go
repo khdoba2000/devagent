@@ -45,3 +45,10 @@ func TestParseMalformed(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestDevagentIsAValidRepo(t *testing.T) {
+	m, err := Parse(fence + "devagent\n{\"affected_repos\":[\"devagent\"]}\n" + fence)
+	if err != nil || len(m.AffectedRepos) != 1 || m.AffectedRepos[0] != "devagent" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}

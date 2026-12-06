@@ -37,7 +37,8 @@ func TestContent(t *testing.T) {
 	}
 	check("clarify", "Give barbers a bonus", "home", `{"ready": true}`)
 	check("prd", "/t/T4/prd.md", "acceptance criteria")
-	check("spec", "/t/T4/spec.md", `"affected_repos"`)
+	check("spec", "/t/T4/spec.md", `"affected_repos"`, "backend, web, mobile, devagent")
+	check("implement", "devagent: go vet ./..., go test ./...")
 	check("implement", "spec.md", "backend/", "never push", "backend/docs/features/")
 	check("clarify", "backend/docs/features/INDEX.md")
 	check("revise", "backend/docs/features/")

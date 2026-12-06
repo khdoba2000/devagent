@@ -163,12 +163,12 @@ func TestCheckReportsFailingCommand(t *testing.T) {
 
 func TestWriteClaudeMD(t *testing.T) {
 	dir := t.TempDir()
-	repos := []config.Repo{{Key: "backend", Base: "staging"}, {Key: "web", Base: "main"}, {Key: "mobile", Base: "main"}}
+	repos := []config.Repo{{Key: "backend", Base: "staging"}, {Key: "web", Base: "main"}, {Key: "mobile", Base: "main"}, {Key: "devagent", Base: "main"}}
 	if err := WriteClaudeMD(dir, repos); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
-	for _, s := range []string{"backend/", "web/", "mobile/", "api/docs/", "CLAUDE.md", "backend/docs/features/INDEX.md"} {
+	for _, s := range []string{"backend/", "web/", "mobile/", "api/docs/", "CLAUDE.md", "backend/docs/features/INDEX.md", "`devagent/`", "internal/perms"} {
 		if !strings.Contains(string(b), s) {
 			t.Errorf("missing %q", s)
 		}

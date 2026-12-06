@@ -17,7 +17,7 @@ type Marker struct {
 
 var (
 	blockRe    = regexp.MustCompile("(?s)```devagent[ \t]*\n(.*?)```")
-	validRepos = map[string]bool{"backend": true, "web": true, "mobile": true}
+	validRepos = map[string]bool{"backend": true, "web": true, "mobile": true, "devagent": true}
 )
 
 // Parse returns the last devagent block in finalText, or nil, nil when there is none.

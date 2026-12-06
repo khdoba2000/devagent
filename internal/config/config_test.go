@@ -30,8 +30,13 @@ func TestLoadDefaults(t *testing.T) {
 	for _, r := range c.Repos {
 		keys = append(keys, r.Key)
 	}
-	if !reflect.DeepEqual(keys, []string{"backend", "web", "mobile"}) {
+	if !reflect.DeepEqual(keys, []string{"backend", "web", "mobile", "devagent"}) {
 		t.Fatalf("keys %v", keys)
+	}
+	d, _ := c.Repo("devagent")
+	if d.Base != "main" || d.Host != "github" || d.Path != "/home/me/go/src/gitlab.com/barbertop/devagent" ||
+		!reflect.DeepEqual(d.Checks, [][]string{{"go", "vet", "./..."}, {"go", "test", "-count=1", "./..."}}) {
+		t.Fatalf("devagent %+v", d)
 	}
 	b, _ := c.Repo("backend")
 	if b.Base != "main" || b.Host != "gitlab" {

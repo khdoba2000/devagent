@@ -845,7 +845,7 @@ func contains(xs []string, x string) bool {
 
 func sortedKeys(m map[string]string) []string {
 	var ks []string
-	for _, k := range []string{"backend", "web", "mobile"} {
+	for _, k := range []string{"backend", "web", "mobile", "devagent"} {
 		if _, ok := m[k]; ok {
 			ks = append(ks, k)
 		}

@@ -14,7 +14,7 @@ import (
 
 // Repo is one code repository the agent may work on.
 type Repo struct {
-	Key       string // backend | web | mobile; also the worktree dir name
+	Key       string // backend | web | mobile | devagent; also the worktree dir name
 	Path      string // the owner's normal checkout
 	Base      string // branch worktrees start from and MRs/PRs target
 	Host      string // gitlab | github
@@ -87,6 +87,12 @@ func Load() (Config, error) {
 				Checks:    [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}},
 				Setup:     [][]string{{"fvm", "flutter", "pub", "get"}},
 				CopyFiles: []string{".fvmrc"},
+			},
+			{
+				// devagent itself. A change takes effect only after the owner merges it and restarts the bot.
+				Key: "devagent", Path: envOr("DEVAGENT_PATH", filepath.Join(src, "devagent")),
+				Base: "main", Host: "github",
+				Checks: [][]string{{"go", "vet", "./..."}, {"go", "test", "-count=1", "./..."}},
 			},
 		},
 	}

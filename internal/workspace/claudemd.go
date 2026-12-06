@@ -13,6 +13,8 @@ var roles = map[string]string{
 	"backend": "Go monolith API (PostgreSQL, Redis). Swagger docs in `backend/api/docs/`. devagent opens its MRs into `main`.",
 	"web":     "Next.js 14 web app. Calls the backend through its own `/api` proxy routes.",
 	"mobile":  "Flutter app (client + barber roles). Calls the backend HTTP API via Chopper services.",
+	"devagent": "this bot itself (Go: Telegram, the claude CLI, git worktrees). A change takes effect only after the owner merges it and restarts the bot. " +
+		"Changes to `internal/perms` (permissions), `internal/claude` (the sealed environment) or `internal/publish` are security-sensitive: name each one in your summary.",
 }
 
 // WriteClaudeMD writes the workspace CLAUDE.md that orients the agent in a task dir.

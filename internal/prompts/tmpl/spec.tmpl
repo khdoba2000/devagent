@@ -1,6 +1,6 @@
 The owner approved prd.md. Write the technical spec for task T{{.TaskID}} to {{.TaskDir}}/spec.md{{if .Message}}, revising the existing one according to the owner's feedback below{{end}}.
 Read the code in the worktrees first and follow each repository's CLAUDE.md.
-Sections: API changes (endpoints, request/response shapes), data and migrations, changes per repository (backend/, web/, mobile/ — only the ones that change), test plan, rollout and risks.
+Sections: API changes (endpoints, request/response shapes), data and migrations, changes per repository (backend/, web/, mobile/, devagent/ — only the ones that change), test plan, rollout and risks.
 {{template "message" .}}
 Then reply with a summary of at most 10 lines and {{template "marker-help" `{"affected_repos": ["backend", "mobile"]}`}}
-List only the repositories whose code changes; valid names are backend, web, mobile.
+List only the repositories whose code changes; valid names are backend, web, mobile, devagent (this bot itself).
