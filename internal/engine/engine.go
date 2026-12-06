@@ -45,6 +45,12 @@ type APKBuilder interface {
 	Download(ctx context.Context, repo config.Repo, run apk.Run, dir string) (string, error)
 }
 
+// APKSharer uploads APKs too big for Telegram and returns a download link (see package apkshare).
+type APKSharer interface {
+	Upload(ctx context.Context, taskID int64, path string) (url string, err error)
+	TTL() time.Duration // how long links work
+}
+
 // Workspace manages task dirs and worktrees (see package workspace).
 type Workspace interface {
 	TaskDir(id int64) string
@@ -70,6 +76,7 @@ type Deps struct {
 	Pub    Publisher
 	Notify Notifier
 	APK    APKBuilder // nil: test APKs are not offered
+	Share  APKSharer  // nil: APKs over 50 MB get the CI run link instead of a download link
 	Cfg    config.Config
 	NewID  func() string // new Claude session ids; defaults to random UUIDs
 	// KillGroup kills a claude process group left over from a crashed bot; defaults to killStaleClaude.
@@ -686,13 +693,23 @@ func (e *Engine) goAPK(t task.Task, repo config.Repo) {
 			say("APK built, but I can't read it: " + err.Error() + "\nDownload it from: " + run.URL)
 			return
 		}
-		if fi.Size() > apkMaxBytes {
-			say(fmt.Sprintf("The APK is %d MB, over Telegram's 50 MB limit. Download it from: %s", (fi.Size()+(1<<20)-1)>>20, run.URL))
-			return
-		}
 		caption := fmt.Sprintf("T%d · %s", t.ID, t.Branch)
 		if v := apk.VersionFromName(path); v != "" {
 			caption += " · v" + v
+		}
+		if fi.Size() > apkMaxBytes {
+			mb := (fi.Size() + (1 << 20) - 1) >> 20
+			if e.d.Share == nil {
+				say(fmt.Sprintf("The APK is %d MB, over Telegram's 50 MB limit. Download it from: %s", mb, run.URL))
+				return
+			}
+			link, err := e.d.Share.Upload(ctx, t.ID, path)
+			if err != nil {
+				say(fmt.Sprintf("The APK is %d MB, over Telegram's 50 MB limit, and uploading it failed: %s\nDownload it from: %s", mb, err, run.URL))
+				return
+			}
+			say(fmt.Sprintf("%s — %d MB, too big for Telegram. Download (link valid %s): %s", caption, mb, linkLife(e.d.Share.TTL()), link))
+			return
 		}
 		if e.base.Err() != nil {
 			return
@@ -701,6 +718,20 @@ func (e *Engine) goAPK(t task.Task, repo config.Repo) {
 			say("Couldn't send the APK: " + err.Error() + "\nDownload it from: " + run.URL)
 		}
 	}()
+}
+
+// linkLife says how long a download link works: "7 days", "1 day" or "12 hours".
+func linkLife(d time.Duration) string {
+	if d >= 24*time.Hour && d%(24*time.Hour) == 0 {
+		if n := int(d / (24 * time.Hour)); n != 1 {
+			return fmt.Sprintf("%d days", n)
+		}
+		return "1 day"
+	}
+	if h := int(d.Round(time.Hour) / time.Hour); h != 1 {
+		return fmt.Sprintf("%d hours", h)
+	}
+	return "1 hour"
 }
 
 // goChecks runs the affected repos' checks in the background.

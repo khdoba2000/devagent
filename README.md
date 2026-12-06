@@ -38,8 +38,13 @@ A step that was cut off resumes on the next start.
   If one needs another repo or changes the API, the agent writes a spec addendum and waits for `approve`.
 - When a task that changes the mobile app is ready for review, the bot offers **📦 Build APK**. Tapping it (or sending `/apk` in the topic)
   runs the mobile repo's `android-apk.yml` workflow on the task branch and posts the APK (arm64, production backend, debug-signed) to the topic.
-  If the build fails you get the log link; if the APK is over 50 MB, a download link. Actions in the APK are real (bookings, SMS, payments).
+  If the build fails you get the log link. Actions in the APK are real (bookings, SMS, payments).
   Set `MOBILE_APK_WORKFLOW=` (empty) in `.env` to turn the offer off.
+- Telegram doesn't let bots send files over 50 MB. With `APK_S3_BUCKET` set (see `.env.example`), a bigger APK is uploaded to
+  `test-apk/T<n>/<random>/` in that bucket and the topic gets a direct download link that works without a login, for `APK_LINK_TTL`
+  (7 days by default). Anyone with the link can install the APK until then, so share it no further than the topic.
+  Without a bucket, you get the CI run link (needs a GitHub login; the APK is inside a zip).
+  The bot's keys need only `s3:PutObject` on `<bucket>/test-apk/*`. Add a lifecycle rule to the bucket that deletes `test-apk/` objects after 14 days.
 - A task closes on its own once all its MRs/PRs are merged or closed (checked every 15 minutes), or when you send `/done`.
 
 ## Safety

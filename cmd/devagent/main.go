@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gitlab.com/barbertop/devagent/internal/apk"
+	"gitlab.com/barbertop/devagent/internal/apkshare"
 	"gitlab.com/barbertop/devagent/internal/claude"
 	"gitlab.com/barbertop/devagent/internal/config"
 	"gitlab.com/barbertop/devagent/internal/engine"
@@ -54,7 +55,7 @@ func main() {
 		log.Fatal(err)
 	}
 	ex := execx.OS{}
-	eng := engine.New(engine.Deps{
+	deps := engine.Deps{
 		Store:  st,
 		Claude: claude.NewCLI(cfg.ClaudeBin, cfg.AgentSettings, cfg.SuperpowersDir),
 		WS:     workspace.New(cfg.DataDir, cfg.Repos, ex),
@@ -62,7 +63,14 @@ func main() {
 		Notify: bot,
 		APK:    apk.New(ex),
 		Cfg:    cfg,
-	})
+	}
+	if sc := (apkshare.Config{Bucket: cfg.APKShare.Bucket, Region: cfg.APKShare.Region, Endpoint: cfg.APKShare.Endpoint,
+		AccessKey: cfg.APKShare.AccessKey, SecretKey: cfg.APKShare.SecretKey, TTL: cfg.APKShare.TTL}); sc.Enabled() {
+		deps.Share = apkshare.New(sc)
+	} else if cfg.APKShare.Bucket != "" {
+		log.Print("APK_S3_BUCKET is set but APK_S3_REGION or the APK_S3 keys are missing: big APKs get the CI run link")
+	}
+	eng := engine.New(deps)
 	bot.SetEngine(engineAPI{eng})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
