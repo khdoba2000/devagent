@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -56,7 +57,7 @@ func Load() (Config, error) {
 		BotToken:       os.Getenv("TELEGRAM_BOT_TOKEN"),
 		DataDir:        envOr("DATA_DIR", filepath.Join(home, ".devagent")),
 		AgentSettings:  envOr("AGENT_SETTINGS", "agent-settings.json"),
-		SuperpowersDir: os.Getenv("SUPERPOWERS_PLUGIN_DIR"),
+		SuperpowersDir: envOr("SUPERPOWERS_PLUGIN_DIR", ""),
 		ClaudeBin:      envOr("CLAUDE_BIN", "claude"),
 		Limits: Limits{
 			MaxConcurrent: 2,
@@ -121,11 +122,16 @@ func (c Config) Repo(key string) (Repo, bool) {
 	return Repo{}, false
 }
 
+// envOr returns the variable (with a leading ~ expanded to $HOME) or def.
 func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
+	v := os.Getenv(k)
+	if v == "" {
+		return def
 	}
-	return def
+	if v == "~" || strings.HasPrefix(v, "~/") {
+		v = filepath.Join(os.Getenv("HOME"), v[1:])
+	}
+	return v
 }
 
 func envInt(k string) (int64, error) {

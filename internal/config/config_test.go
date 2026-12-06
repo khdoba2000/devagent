@@ -100,3 +100,19 @@ func TestDataDirMadeAbsolute(t *testing.T) {
 		t.Fatalf("datadir %q", c.DataDir)
 	}
 }
+
+// Paths in .env are often written with ~, which godotenv does not expand.
+func TestTildeExpanded(t *testing.T) {
+	setRequired(t)
+	t.Setenv("BACKEND_PATH", "~/src/monolith")
+	t.Setenv("DATA_DIR", "~/.devagent")
+	t.Setenv("SUPERPOWERS_PLUGIN_DIR", "~/plugins/sp")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := c.Repo("backend")
+	if b.Path != "/home/me/src/monolith" || c.DataDir != "/home/me/.devagent" || c.SuperpowersDir != "/home/me/plugins/sp" {
+		t.Fatalf("%s %s %s", b.Path, c.DataDir, c.SuperpowersDir)
+	}
+}

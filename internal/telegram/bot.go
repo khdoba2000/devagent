@@ -76,9 +76,16 @@ func threadOf(m *tele.Message) int {
 	return 0 // General
 }
 
+// update extracts what the router needs. Messages it will ignore are logged with their ids,
+// so a wrong OWNER_TELEGRAM_ID or GROUP_CHAT_ID is visible instead of silent.
 func (b *Bot) update(c tele.Context) Update {
 	m := c.Message()
-	return Update{UserID: c.Sender().ID, ChatID: c.Chat().ID, ThreadID: threadOf(m), Text: m.Text}
+	u := Update{UserID: c.Sender().ID, ChatID: c.Chat().ID, ThreadID: threadOf(m), Text: m.Text}
+	if u.UserID != b.ownerID || u.ChatID != b.chat.ID {
+		log.Printf("ignoring message from user %d in chat %d (%s); configured OWNER_TELEGRAM_ID=%d GROUP_CHAT_ID=%d",
+			u.UserID, u.ChatID, c.Chat().Type, b.ownerID, b.chat.ID)
+	}
+	return u
 }
 
 func (b *Bot) onOther(c tele.Context) error {
