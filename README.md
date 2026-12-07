@@ -17,6 +17,7 @@ Design: `docs/superpowers/specs/2026-12-05-devagent-design.md`. CLI details: `do
    `~/.claude/plugins/cache/claude-plugins-official/superpowers/` for the installed version.
 5. Make sure `claude`, `git`, `glab`, `gh`, `npm` and `fvm` work in your shell and are logged in.
    For test APKs, `gh` must be able to run workflows: `gh auth status` should list the `workflow` scope (`gh auth refresh -s workflow`).
+   For store releases, the `gh` login must be able to create tags on the mobile repo (the `repo` scope).
 
 ## Run
 
@@ -46,6 +47,19 @@ A step that was cut off resumes on the next start.
   Without a bucket, you get the CI run link (needs a GitHub login; the APK is inside a zip).
   The bot's keys need only `s3:PutObject` on `<bucket>/test-apk/*`. Add a lifecycle rule to the bucket that deletes `test-apk/` objects after 14 days.
 - A task closes on its own once all its MRs/PRs are merged or closed (checked every 15 minutes), or when you send `/done`.
+- **Store releases.** When a task closes because its mobile PR was merged, the bot offers **🚀 Release**. Tapping it, or sending `/release`
+  in General or any topic, works like this:
+  1. The bot opens a mobile PR `release/v<version>` that bumps `pubspec.yaml` (patch +1, build +1) and adds release notes drafted by
+     the agent: Uzbek for Play Market (`android/whatsnew/whatsnew-uz`), Russian and English for the App Store
+     (`ios/fastlane/metadata/{ru,en-US}/release_notes.txt`). That agent run may only read and reply.
+  2. Edit the version or notes in the PR if you like, then merge it. The bot tags `v<version>` (read from `pubspec.yaml` at the merge
+     commit) on the mobile repo with your `gh` login. The tag starts `ios-release.yml` (submit for App Store review; you press Release
+     after approval) and `android-release.yml` (Play production, 100%).
+  3. The bot reports each store build's start and result in the topic where you asked. Closing the PR unmerged cancels the release.
+
+  Only one release runs at a time; `/tasks` shows it. The bot never moves an existing tag. If one store fails, bump the build number and
+  release again. The one-time Play setup (upload key, service account) is in the mobile repo's `docs/RELEASING.md`.
+  Set `MOBILE_RELEASE_WORKFLOWS=` (empty) in `.env` to turn releases off.
 
 ## Safety
 
@@ -57,5 +71,8 @@ A step that was cut off resumes on the next start.
 - This is not a sandbox. While implementing, the agent may run `go`, `make`, `npm` and `npx`, which can execute arbitrary code.
   As a backstop, the agent's environment points `origin`'s push URL at nowhere and drops `SSH_AUTH_SOCK`, `GH_TOKEN` and `GITLAB_TOKEN`.
   **Protect `main` (and `staging`) on GitLab and `main` on GitHub** so a push can never land there directly.
+- For store releases the bot itself (not the agent) pushes a `release/v<version>` branch, opens its PR, and creates a `v<version>`
+  tag on the mobile repo through `gh api`, only at the merge commit of a release PR you merged. It refuses to touch a tag that already exists.
+  Release worktrees live under `~/.devagent/releases/R<n>/` and are removed once the PR is open.
 - Work happens in git worktrees under `~/.devagent/tasks/T<n>/`. Your normal checkouts are never switched or modified.
 - Only your Telegram user, in the configured group, is served.

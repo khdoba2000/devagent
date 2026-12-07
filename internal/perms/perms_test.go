@@ -57,6 +57,18 @@ func TestImplementingEditsOnlyAffectedRepos(t *testing.T) {
 	}
 }
 
+func TestReleaseNotesOnlyReads(t *testing.T) {
+	got := ReleaseNotes()
+	if got.Mode != "dontAsk" || !slices.Equal(got.Allowed, []string{"Read", "Grep", "Glob"}) {
+		t.Fatalf("%+v", got)
+	}
+	for _, d := range []string{"Bash", "Edit", "Write", "WebFetch", "SendMessage"} {
+		if !slices.Contains(got.Disallowed, d) {
+			t.Errorf("must disallow %s", d)
+		}
+	}
+}
+
 func TestNoRunPhasePanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {

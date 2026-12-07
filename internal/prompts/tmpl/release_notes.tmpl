@@ -1,0 +1,18 @@
+Write the store "What's new" notes for TopMaster, a barbershop booking app for clients and barbers in Uzbekistan.
+The app goes from version {{.Current}} to {{.Next}}.
+{{if .LastTag}}The changes since the previous release ({{.LastTag}}) are listed in {{.TaskDir}}/changes.md.{{else}}The project's history is listed in {{.TaskDir}}/changes.md (no previous release tag was found; describe only the most recent changes).{{end}}
+{{- if .Title}}
+The owner asked for this release after task T{{.TaskID}} "{{.Title}}" was merged.
+{{- end}}
+
+Rules:
+- Write for app users, not developers: what they can now do or what works better. Leave out internal, technical, CI, docs and refactoring items.
+- Write the Uzbek text first (Latin script, at most 500 characters). Russian and English are translations of it.
+- Short lines starting with "- " are fine. No version numbers, links or emoji.
+- If nothing is visible to users, write one line meaning "Bug fixes and improvements" in each language.
+- Do not write or change any files.
+
+Reply with only this block, filled in:
+```release-notes
+{"uz": "...", "ru": "...", "en": "..."}
+```

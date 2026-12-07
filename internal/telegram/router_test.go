@@ -30,6 +30,8 @@ func TestRoute(t *testing.T) {
 		{"new inside topic", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/new x"}, true, Command{Kind: "usage", ThreadID: 55}},
 		{"topic apk", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/apk"}, true, Command{Kind: "apk", ThreadID: 55}},
 		{"apk in general", Update{UserID: owner, ChatID: group, Text: "/apk"}, true, Command{Kind: "usage"}},
+		{"release in general", Update{UserID: owner, ChatID: group, Text: "/release"}, true, Command{Kind: "release"}},
+		{"topic release", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "/release@devagent_bot"}, true, Command{Kind: "release", ThreadID: 55}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -46,17 +48,20 @@ func TestRouteCallback(t *testing.T) {
 		name string
 		u    Update
 		ok   bool
+		kind string
 	}{
-		{"owner taps apk", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "apk"}, true},
-		{"stranger", Update{UserID: 7, ChatID: group, ThreadID: 55, Text: "apk"}, false},
-		{"other chat", Update{UserID: owner, ChatID: 5, ThreadID: 55, Text: "apk"}, false},
-		{"general", Update{UserID: owner, ChatID: group, Text: "apk"}, false},
-		{"unknown button", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "rm -rf"}, false},
+		{"owner taps apk", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "apk"}, true, "apk"},
+		{"owner taps release", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "release"}, true, "release"},
+		{"stranger", Update{UserID: 7, ChatID: group, ThreadID: 55, Text: "apk"}, false, ""},
+		{"stranger release", Update{UserID: 7, ChatID: group, ThreadID: 55, Text: "release"}, false, ""},
+		{"other chat", Update{UserID: owner, ChatID: 5, ThreadID: 55, Text: "apk"}, false, ""},
+		{"general", Update{UserID: owner, ChatID: group, Text: "apk"}, false, ""},
+		{"unknown button", Update{UserID: owner, ChatID: group, ThreadID: 55, Text: "rm -rf"}, false, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := RouteCallback(c.u, owner, group)
-			if ok != c.ok || (ok && got != (Command{Kind: "apk", ThreadID: 55})) {
+			if ok != c.ok || (ok && got != (Command{Kind: c.kind, ThreadID: 55})) {
 				t.Fatalf("got %+v %v", got, ok)
 			}
 		})

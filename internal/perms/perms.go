@@ -53,3 +53,13 @@ func For(phase task.Phase, taskDir string, editableRepos []string) claude.Perms 
 	}
 	panic(fmt.Sprintf("perms: no agent run in phase %s", phase))
 }
+
+// ReleaseNotes is for the run that drafts store release notes: it may only read
+// (the change list in its release dir) and reply. No file edits, no commands.
+func ReleaseNotes() claude.Perms {
+	return claude.Perms{
+		Mode:       "dontAsk",
+		Allowed:    []string{"Read", "Grep", "Glob"},
+		Disallowed: append([]string{"Bash", "Edit", "Write"}, alwaysDenied...),
+	}
+}

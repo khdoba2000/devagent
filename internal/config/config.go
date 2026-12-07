@@ -24,6 +24,9 @@ type Repo struct {
 	// APKWorkflow is the GitHub Actions workflow file that builds a test APK of a branch
 	// (mobile only). Empty: devagent doesn't offer test APKs.
 	APKWorkflow string
+	// ReleaseWorkflows are the GitHub Actions workflow files a release tag starts, one per store
+	// (mobile only). Empty: devagent doesn't offer store releases.
+	ReleaseWorkflows []string
 }
 
 // Limits bounds what agent runs may consume.
@@ -36,6 +39,8 @@ type Limits struct {
 	FixAttempts   int
 	PollEvery     time.Duration
 	APKTimeout    time.Duration // a test APK build, from start to file in hand
+	ReleaseWatch  time.Duration // how long store workflows are watched after tagging
+	ReleasePoll   time.Duration // how often an active release is checked; 0: only on PollEvery
 }
 
 // APKShare says where test APKs too big for Telegram are uploaded (see package apkshare).
@@ -88,6 +93,8 @@ func Load() (Config, error) {
 			FixAttempts:   3,
 			PollEvery:     15 * time.Minute,
 			APKTimeout:    45 * time.Minute,
+			ReleaseWatch:  2 * time.Hour,
+			ReleasePoll:   time.Minute,
 		},
 		Repos: []Repo{
 			{
@@ -105,10 +112,11 @@ func Load() (Config, error) {
 			{
 				Key: "mobile", Path: envOr("MOBILE_PATH", filepath.Join(src, "topmaster_mobile")),
 				Base: "main", Host: "github",
-				Checks:      [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}},
-				Setup:       [][]string{{"fvm", "flutter", "pub", "get"}},
-				CopyFiles:   []string{".fvmrc"},
-				APKWorkflow: envDefault("MOBILE_APK_WORKFLOW", "android-apk.yml"),
+				Checks:           [][]string{{"fvm", "flutter", "analyze", "--no-fatal-infos"}},
+				Setup:            [][]string{{"fvm", "flutter", "pub", "get"}},
+				CopyFiles:        []string{".fvmrc"},
+				APKWorkflow:      envDefault("MOBILE_APK_WORKFLOW", "android-apk.yml"),
+				ReleaseWorkflows: list(envDefault("MOBILE_RELEASE_WORKFLOWS", "ios-release.yml,android-release.yml")),
 			},
 			{
 				// devagent itself. A change takes effect only after the owner merges it and restarts the bot.
@@ -186,6 +194,17 @@ func envDefault(k, def string) string {
 		return strings.TrimSpace(v)
 	}
 	return def
+}
+
+// list splits a comma-separated value, dropping blanks.
+func list(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func envInt(k string) (int64, error) {

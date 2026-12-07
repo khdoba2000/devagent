@@ -133,6 +133,38 @@ func TestAPKWorkflow(t *testing.T) {
 	}
 }
 
+func TestReleaseWorkflows(t *testing.T) {
+	setRequired(t)
+	t.Setenv("MOBILE_RELEASE_WORKFLOWS", "")
+	os.Unsetenv("MOBILE_RELEASE_WORKFLOWS")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := c.Repo("mobile")
+	if !reflect.DeepEqual(m.ReleaseWorkflows, []string{"ios-release.yml", "android-release.yml"}) {
+		t.Fatalf("default %v", m.ReleaseWorkflows)
+	}
+	if c.Limits.ReleaseWatch != 2*time.Hour || c.Limits.ReleasePoll != time.Minute {
+		t.Fatalf("limits %+v", c.Limits)
+	}
+	for _, k := range []string{"backend", "web", "devagent"} {
+		if r, _ := c.Repo(k); len(r.ReleaseWorkflows) != 0 {
+			t.Fatalf("%s has release workflows", k)
+		}
+	}
+	t.Setenv("MOBILE_RELEASE_WORKFLOWS", " ios-release.yml , ")
+	c, _ = Load()
+	if m, _ = c.Repo("mobile"); !reflect.DeepEqual(m.ReleaseWorkflows, []string{"ios-release.yml"}) {
+		t.Fatalf("custom %v", m.ReleaseWorkflows)
+	}
+	t.Setenv("MOBILE_RELEASE_WORKFLOWS", "") // set but empty turns releases off
+	c, _ = Load()
+	if m, _ = c.Repo("mobile"); len(m.ReleaseWorkflows) != 0 {
+		t.Fatalf("not disabled: %v", m.ReleaseWorkflows)
+	}
+}
+
 func TestAPKShare(t *testing.T) {
 	setRequired(t)
 	for _, k := range []string{"APK_S3_BUCKET", "APK_S3_REGION", "APK_S3_ENDPOINT", "APK_LINK_TTL"} {

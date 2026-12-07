@@ -18,6 +18,7 @@ import (
 	"gitlab.com/barbertop/devagent/internal/execx"
 	"gitlab.com/barbertop/devagent/internal/lockfile"
 	"gitlab.com/barbertop/devagent/internal/publish"
+	storerelease "gitlab.com/barbertop/devagent/internal/release"
 	"gitlab.com/barbertop/devagent/internal/store"
 	"gitlab.com/barbertop/devagent/internal/telegram"
 	"gitlab.com/barbertop/devagent/internal/workspace"
@@ -56,13 +57,14 @@ func main() {
 	}
 	ex := execx.OS{}
 	deps := engine.Deps{
-		Store:  st,
-		Claude: claude.NewCLI(cfg.ClaudeBin, cfg.AgentSettings, cfg.SuperpowersDir),
-		WS:     workspace.New(cfg.DataDir, cfg.Repos, ex),
-		Pub:    publish.New(ex),
-		Notify: bot,
-		APK:    apk.New(ex),
-		Cfg:    cfg,
+		Store:   st,
+		Claude:  claude.NewCLI(cfg.ClaudeBin, cfg.AgentSettings, cfg.SuperpowersDir),
+		WS:      workspace.New(cfg.DataDir, cfg.Repos, ex),
+		Pub:     publish.New(ex),
+		Notify:  bot,
+		APK:     apk.New(ex),
+		Release: storerelease.New(ex),
+		Cfg:     cfg,
 	}
 	if sc := (apkshare.Config{Bucket: cfg.APKShare.Bucket, Region: cfg.APKShare.Region, Endpoint: cfg.APKShare.Endpoint,
 		AccessKey: cfg.APKShare.AccessKey, SecretKey: cfg.APKShare.SecretKey, TTL: cfg.APKShare.TTL}); sc.Enabled() {
@@ -85,6 +87,9 @@ func main() {
 		for {
 			if err := eng.PollOnce(ctx); err != nil {
 				log.Printf("poll: %v", err)
+			}
+			if err := eng.PollRelease(ctx); err != nil {
+				log.Printf("poll release: %v", err)
 			}
 			select {
 			case <-ctx.Done():
