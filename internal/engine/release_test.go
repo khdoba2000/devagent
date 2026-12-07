@@ -18,7 +18,7 @@ import (
 const mergeSHA = "0123456789abcdef0123456789abcdef01234567"
 
 func notesReply(uz string) string {
-	return "Notes:\n" + fence + "release-notes\n" + fmt.Sprintf(`{"uz":%q,"ru":"Новые бонусы","en":"New bonuses"}`, uz) + "\n" + fence
+	return "Notes:\n" + fence + "release-notes\n" + fmt.Sprintf(`{"uz":%q,"ru":"Новые бонусы"}`, uz) + "\n" + fence
 }
 
 func active(t *testing.T, h *harness) release.Release {
@@ -111,7 +111,7 @@ func TestReleaseOpensBumpPR(t *testing.T) {
 		r.Branch != "release/v1.7.9+73" || r.TaskID != 1 || r.ThreadID != 7 {
 		t.Fatalf("%+v", r)
 	}
-	if h.rel.has("bump 1.7.9+73") != 1 || h.rel.notes != (release.Notes{UZ: "Yangi bonuslar", RU: "Новые бонусы", EN: "New bonuses"}) {
+	if h.rel.has("bump 1.7.9+73") != 1 || h.rel.notes != (release.Notes{UZ: "Yangi bonuslar", RU: "Новые бонусы"}) {
 		t.Fatalf("calls %v notes %+v", h.rel.calls, h.rel.notes)
 	}
 	if !slices.Equal(h.p.pushed, []string{"mobile"}) || !slices.Equal(h.p.opened, []string{"mobile"}) {

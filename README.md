@@ -50,8 +50,8 @@ A step that was cut off resumes on the next start.
 - **Store releases.** When a task closes because its mobile PR was merged, the bot offers **🚀 Release**. Tapping it, or sending `/release`
   in General or any topic, works like this:
   1. The bot opens a mobile PR `release/v<version>` that bumps `pubspec.yaml` (patch +1, build +1) and adds release notes drafted by
-     the agent: Uzbek for Play Market (`android/whatsnew/whatsnew-uz`), Russian and English for the App Store
-     (`ios/fastlane/metadata/{ru,en-US}/release_notes.txt`). That agent run may only read and reply.
+     the agent: Uzbek for Play Market (`android/whatsnew/whatsnew-uz`), Russian for the App Store
+     (`ios/fastlane/metadata/ru/release_notes.txt`; the listing has only Russian, so no `en-US` notes are written). That agent run may only read and reply.
   2. Edit the version or notes in the PR if you like, then merge it. The bot tags `v<version>` (read from `pubspec.yaml` at the merge
      commit) on the mobile repo with your `gh` login. The tag starts `ios-release.yml` (submit for App Store review; you press Release
      after approval) and `android-release.yml` (Play production, 100%).

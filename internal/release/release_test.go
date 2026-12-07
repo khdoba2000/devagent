@@ -73,8 +73,9 @@ func TestVersionOf(t *testing.T) {
 func block(json string) string { return "```release-notes\n" + json + "\n```" }
 
 func TestParseNotes(t *testing.T) {
-	n, err := ParseNotes("Here:\n" + block(`{"uz":"x","ru":"y","en":"z"}`) + "\nthen\n" + block(`{"uz":" Xatolar tuzatildi ","ru":"Исправления","en":"Fixes"}`))
-	if err != nil || n != (Notes{UZ: "Xatolar tuzatildi", RU: "Исправления", EN: "Fixes"}) {
+	// An extra "en" field (from an older prompt) is ignored.
+	n, err := ParseNotes("Here:\n" + block(`{"uz":"x","ru":"y"}`) + "\nthen\n" + block(`{"uz":" Xatolar tuzatildi ","ru":"Исправления","en":"Fixes"}`))
+	if err != nil || n != (Notes{UZ: "Xatolar tuzatildi", RU: "Исправления"}) {
 		t.Fatalf("%+v %v", n, err)
 	}
 	long := strings.Repeat("ж", MaxPlayNotes+1)
@@ -82,14 +83,14 @@ func TestParseNotes(t *testing.T) {
 		"no block":    "just text",
 		"bad json":    block(`{"uz":`),
 		"missing ru":  block(`{"uz":"a","en":"c"}`),
-		"uz too long": block(`{"uz":"` + long + `","ru":"b","en":"c"}`),
+		"uz too long": block(`{"uz":"` + long + `","ru":"b"}`),
 	} {
 		if _, err := ParseNotes(in); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	// 500 Cyrillic characters are within the limit (characters, not bytes).
-	if _, err := ParseNotes(block(`{"uz":"` + long[:len(long)-2] + `","ru":"b","en":"c"}`)); err != nil {
+	if _, err := ParseNotes(block(`{"uz":"` + long[:len(long)-2] + `","ru":"b"}`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,6 +164,9 @@ func TestWriteBumpOnRealRepo(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, "pubspec.yaml"), []byte(pub), 0o644)
 	os.MkdirAll(filepath.Join(wt, "ios/fastlane/metadata/ru"), 0o755)
 	os.WriteFile(filepath.Join(wt, NotesRU), []byte("old\n"), 0o644)
+	// A stray en-US folder breaks the App Store upload: WriteBump removes it.
+	os.MkdirAll(filepath.Join(wt, NotesENForbidden), 0o755)
+	os.WriteFile(filepath.Join(wt, NotesENForbidden, "release_notes.txt"), []byte("old\n"), 0o644)
 	git("add", "-A")
 	git("commit", "-q", "-m", "init")
 
@@ -170,7 +174,7 @@ func TestWriteBumpOnRealRepo(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_EMAIL", "t@t")
 	t.Setenv("GIT_COMMITTER_NAME", "t")
 	t.Setenv("GIT_COMMITTER_EMAIL", "t@t")
-	n := Notes{UZ: "Yangi bonuslar", RU: "Новые бонусы", EN: "New bonuses"}
+	n := Notes{UZ: "Yangi bonuslar", RU: "Новые бонусы"}
 	if err := New(execx.OS{}).WriteBump(ctx, wt, "1.7.9+73", n); err != nil {
 		t.Fatal(err)
 	}
@@ -178,10 +182,13 @@ func TestWriteBumpOnRealRepo(t *testing.T) {
 	if string(got) != strings.Replace(pub, "version: 1.7.8+72", "version: 1.7.9+73", 1) {
 		t.Fatalf("pubspec:\n%s", got)
 	}
-	for p, want := range map[string]string{NotesUZ: n.UZ, NotesRU: n.RU, NotesEN: n.EN} {
+	for p, want := range map[string]string{NotesUZ: n.UZ, NotesRU: n.RU} {
 		if b, _ := os.ReadFile(filepath.Join(wt, p)); string(b) != want+"\n" {
 			t.Errorf("%s = %q", p, b)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, NotesENForbidden)); !os.IsNotExist(err) {
+		t.Errorf("en-US notes still there: %v", err)
 	}
 	cmd := exec.Command("git", "log", "--format=%s")
 	cmd.Dir = wt

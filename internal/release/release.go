@@ -64,11 +64,11 @@ type Run struct {
 // Completed reports whether the run finished.
 func (r Run) Completed() bool { return r.Status == "completed" }
 
-// Notes are the "What's new" texts: Uzbek for Play Market, Russian and English for the App Store.
+// Notes are the "What's new" texts: Uzbek for Play Market, Russian for the App Store
+// (the App Store listing has only Russian).
 type Notes struct {
 	UZ string `json:"uz"`
 	RU string `json:"ru"`
-	EN string `json:"en"`
 }
 
 // Store limits on release notes, in characters.
@@ -79,9 +79,11 @@ const (
 
 // Files the notes are written to, relative to the mobile repo root.
 const (
-	NotesEN = "ios/fastlane/metadata/en-US/release_notes.txt"
 	NotesRU = "ios/fastlane/metadata/ru/release_notes.txt"
 	NotesUZ = "android/whatsnew/whatsnew-uz"
+	// NotesENForbidden must not exist: with it, fastlane tries to add an English App Store
+	// localization and App Store Connect refuses the upload (the app name is taken in English).
+	NotesENForbidden = "ios/fastlane/metadata/en-US"
 )
 
 // Draft is a prepared bump: a worktree on Branch, started from the base branch.
@@ -135,11 +137,11 @@ func ParseNotes(text string) (Notes, error) {
 	if err := json.Unmarshal([]byte(ms[len(ms)-1][1]), &n); err != nil {
 		return Notes{}, fmt.Errorf("release-notes block: %w", err)
 	}
-	n.UZ, n.RU, n.EN = strings.TrimSpace(n.UZ), strings.TrimSpace(n.RU), strings.TrimSpace(n.EN)
+	n.UZ, n.RU = strings.TrimSpace(n.UZ), strings.TrimSpace(n.RU)
 	for _, f := range []struct {
 		name, text string
 		max        int
-	}{{"uz", n.UZ, MaxPlayNotes}, {"ru", n.RU, MaxStoreNotes}, {"en", n.EN, MaxStoreNotes}} {
+	}{{"uz", n.UZ, MaxPlayNotes}, {"ru", n.RU, MaxStoreNotes}} {
 		if f.text == "" {
 			return Notes{}, fmt.Errorf("release-notes: %q is empty", f.name)
 		}
@@ -214,7 +216,8 @@ func (t *Tool) Prepare(ctx context.Context, repo config.Repo, dir string) (Draft
 	return d, nil
 }
 
-// WriteBump sets version: in pubspec.yaml, writes the three notes files and commits.
+// WriteBump sets version: in pubspec.yaml, writes the Play (uz) and App Store (ru) notes,
+// removes any en-US App Store notes folder (see NotesENForbidden) and commits.
 func (t *Tool) WriteBump(ctx context.Context, wt, next string, n Notes) error {
 	p := filepath.Join(wt, "pubspec.yaml")
 	b, err := os.ReadFile(p)
@@ -228,7 +231,7 @@ func (t *Tool) WriteBump(ctx context.Context, wt, next string, n Notes) error {
 	if err := os.WriteFile(p, []byte(out), 0o644); err != nil {
 		return err
 	}
-	for _, f := range []struct{ path, text string }{{NotesEN, n.EN}, {NotesRU, n.RU}, {NotesUZ, n.UZ}} {
+	for _, f := range []struct{ path, text string }{{NotesRU, n.RU}, {NotesUZ, n.UZ}} {
 		fp := filepath.Join(wt, f.path)
 		if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
 			return err
@@ -236,6 +239,9 @@ func (t *Tool) WriteBump(ctx context.Context, wt, next string, n Notes) error {
 		if err := os.WriteFile(fp, []byte(f.text+"\n"), 0o644); err != nil {
 			return err
 		}
+	}
+	if err := os.RemoveAll(filepath.Join(wt, NotesENForbidden)); err != nil {
+		return err
 	}
 	if _, err := t.run(ctx, wt, "git", "add", "-A"); err != nil {
 		return err
