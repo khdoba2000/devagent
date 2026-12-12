@@ -34,6 +34,11 @@ claude -p <prompt> --output-format stream-json --verbose \
 - `{"type":"user","message":{"content":[{"type":"tool_result",...}]}}`
 - `{"type":"result","subtype":"success"|"error_during_execution"|...,"is_error":bool,"session_id":...,"num_turns":n,"result":"final text"|null,"permission_denials":[...]}`
 
+## glab / gh output (internal/publish)
+
+- When a newer glab is out, glab prints `A new version of glab has been released: ...` plus a `https://gitlab.com/gitlab-org/cli/-/releases/vX` link after the command output (it also lands after `mr view --output json`). The bot runs glab as `env GLAB_CHECK_UPDATE=false glab ...` and only accepts `/-/merge_requests/N` / `/pull/N` links, so the notice can't be taken for the MR link. The env var name was not verified against the installed glab (glab could not be run from the agent's sandbox); the link filter fixes the bug on its own either way.
+- If create prints no MR/PR link, the bot looks it up by branch: `glab mr view <branch> --output json` (`web_url`) / `gh pr view <branch> --json url` (`url`).
+
 ## Fixtures
 
 - `internal/claude/testdata/stream_success.jsonl`: a 2-turn run (session `b3e68e9b-ea02-4b34-9ef1-91f1673373fe`) whose final text ends with "contains a single line: **`z`**."
