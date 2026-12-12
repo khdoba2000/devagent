@@ -19,14 +19,78 @@ type Publisher struct{ ex execx.Runner }
 // New returns a Publisher.
 func New(ex execx.Runner) *Publisher { return &Publisher{ex: ex} }
 
-var urlRe = regexp.MustCompile(`https://\S+`)
+// MR/PR link patterns per host. Anything else in the tool output (glab's
+// "new version released" notice links a release page) is ignored.
+var linkRe = map[string]*regexp.Regexp{
+	"gitlab": regexp.MustCompile(`https://\S+/-/merge_requests/\d+`),
+	"github": regexp.MustCompile(`https://\S+/pull/\d+`),
+}
+
+// glabNoUpdate turns off glab's update check, whose notice is printed next to command output.
+const glabNoUpdate = "GLAB_CHECK_UPDATE=false"
 
 func (p *Publisher) run(ctx context.Context, dir string, argv ...string) (string, error) {
+	return p.exec(ctx, dir, argv[0]+" "+argv[1], argv...)
+}
+
+// glab runs glab with its update check disabled; errors are labelled "glab <subcommand>".
+func (p *Publisher) glab(ctx context.Context, dir string, args ...string) (string, error) {
+	argv := append([]string{"env", glabNoUpdate, "glab"}, args...)
+	return p.exec(ctx, dir, "glab "+args[0], argv...)
+}
+
+func (p *Publisher) exec(ctx context.Context, dir, label string, argv ...string) (string, error) {
 	out, err := p.ex.Run(ctx, dir, argv[0], argv[1:]...)
 	if err != nil {
-		return string(out), fmt.Errorf("%s %s: %w\n%s", argv[0], argv[1], err, strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("%s: %w\n%s", label, err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+// lastLink returns the last MR/PR link for host in out, or "".
+func lastLink(host, out string) string {
+	re, ok := linkRe[host]
+	if !ok {
+		return ""
+	}
+	m := re.FindAllString(out, -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[len(m)-1]
+}
+
+// decodeJSON decodes the first JSON object in out, ignoring any text around it.
+func decodeJSON(out string, v any) error {
+	if i := strings.IndexByte(out, '{'); i > 0 {
+		out = out[i:]
+	}
+	return json.NewDecoder(strings.NewReader(out)).Decode(v)
+}
+
+// lookup finds the MR/PR for branch when create printed no link.
+func (p *Publisher) lookup(ctx context.Context, repo config.Repo, worktree, branch string) (string, error) {
+	var (
+		out string
+		err error
+	)
+	switch repo.Host {
+	case "gitlab":
+		out, err = p.glab(ctx, worktree, "mr", "view", branch, "--output", "json")
+	case "github":
+		out, err = p.run(ctx, worktree, "gh", "pr", "view", branch, "--json", "url")
+	}
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		WebURL string `json:"web_url"`
+		URL    string `json:"url"`
+	}
+	if err := decodeJSON(out, &v); err != nil {
+		return "", err
+	}
+	return lastLink(repo.Host, v.WebURL+" "+v.URL), nil
 }
 
 // Push pushes branch from the worktree to origin.
@@ -43,7 +107,7 @@ func (p *Publisher) Open(ctx context.Context, repo config.Repo, worktree, branch
 	)
 	switch repo.Host {
 	case "gitlab":
-		out, err = p.run(ctx, worktree, "glab", "mr", "create", "--source-branch", branch,
+		out, err = p.glab(ctx, worktree, "mr", "create", "--source-branch", branch,
 			"--target-branch", repo.Base, "--title", title, "--description", body, "--yes")
 	case "github":
 		f, ferr := os.CreateTemp("", "devagent-pr-*.md")
@@ -64,11 +128,18 @@ func (p *Publisher) Open(ctx context.Context, repo config.Repo, worktree, branch
 	if err != nil {
 		return "", err
 	}
-	urls := urlRe.FindAllString(out, -1)
-	if len(urls) == 0 {
-		return "", fmt.Errorf("%s: no URL in output: %s", repo.Key, strings.TrimSpace(out))
+	if u := lastLink(repo.Host, out); u != "" {
+		return u, nil
 	}
-	return urls[len(urls)-1], nil
+	u, lerr := p.lookup(ctx, repo, worktree, branch)
+	if lerr == nil && u != "" {
+		return u, nil
+	}
+	msg := fmt.Sprintf("%s: no MR/PR URL in output: %s", repo.Key, strings.TrimSpace(out))
+	if lerr != nil {
+		return "", fmt.Errorf("%s (lookup by branch: %w)", msg, lerr)
+	}
+	return "", fmt.Errorf("%s", msg)
 }
 
 // Closed reports whether the MR/PR at url is merged or closed.
@@ -77,7 +148,7 @@ func (p *Publisher) Closed(ctx context.Context, repo config.Repo, url string) (b
 	var err error
 	switch repo.Host {
 	case "gitlab":
-		out, err = p.run(ctx, repo.Path, "glab", "mr", "view", url, "--output", "json")
+		out, err = p.glab(ctx, repo.Path, "mr", "view", url, "--output", "json")
 	case "github":
 		out, err = p.run(ctx, repo.Path, "gh", "pr", "view", url, "--json", "state")
 	default:
@@ -89,7 +160,7 @@ func (p *Publisher) Closed(ctx context.Context, repo config.Repo, url string) (b
 	var v struct {
 		State string `json:"state"`
 	}
-	if err := json.Unmarshal([]byte(out), &v); err != nil {
+	if err := decodeJSON(out, &v); err != nil {
 		return false, fmt.Errorf("%s state: %w", url, err)
 	}
 	switch strings.ToLower(v.State) {
