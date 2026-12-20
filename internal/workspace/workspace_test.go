@@ -92,12 +92,18 @@ func TestCommitAllAndRemoveKeepsBranchAndDocs(t *testing.T) {
 	if err := w.CommitAll(ctx, 2, "backend", "msg"); err != nil {
 		t.Fatalf("clean commit: %v", err)
 	}
+	if n, err := w.Ahead(ctx, 2, "backend"); err != nil || n != 0 {
+		t.Fatalf("ahead before commit: %d %v", n, err)
+	}
 	os.WriteFile(filepath.Join(wt, "new.go"), []byte("package app\n"), 0o644)
 	if err := w.CommitAll(ctx, 2, "backend", "T2: add new"); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, wt, "log", "-1", "--format=%s"); got != "T2: add new" {
 		t.Fatalf("log %s", got)
+	}
+	if n, err := w.Ahead(ctx, 2, "backend"); err != nil || n != 1 {
+		t.Fatalf("ahead after commit: %d %v", n, err)
 	}
 	os.WriteFile(filepath.Join(w.TaskDir(2), "prd.md"), []byte("prd"), 0o644)
 	if err := w.Remove(ctx, 2); err != nil {

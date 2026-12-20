@@ -58,6 +58,8 @@ type Workspace interface {
 	Setup(ctx context.Context, id int64, key string) error
 	Check(ctx context.Context, id int64, keys []string) (bool, string)
 	CommitAll(ctx context.Context, id int64, key, msg string) error
+	// Ahead counts the commits the repo's task branch has over its base.
+	Ahead(ctx context.Context, id int64, key string) (int, error)
 	Remove(ctx context.Context, id int64) error
 }
 
@@ -277,6 +279,8 @@ type info struct {
 	report  string // check report
 	reason  string // why something failed
 	docPath string // document to post
+	// failedFrom, on an EvError, overrides the phase a retry goes back to.
+	failedFrom task.Phase
 }
 
 // run is one agent run to launch.
@@ -301,6 +305,9 @@ func (e *Engine) apply(t *task.Task, ev task.Event, in info) {
 	switch {
 	case next == task.Failed:
 		t.FailedFrom = from
+		if in.failedFrom != "" {
+			t.FailedFrom = in.failedFrom
+		}
 	case from == task.SpecDraft && next == task.AwaitSpec:
 		t.AffectedRepos = ev.Marker.AffectedRepos
 	case from == task.Revising && next == task.AwaitAddendum:
@@ -793,17 +800,25 @@ func (e *Engine) goPush(id int64) {
 			t.PRURLs[k] = u
 		}
 		if err != nil {
-			e.apply(&t, task.Event{Kind: task.EvError}, info{reason: "publishing: " + err.Error()})
+			in := info{reason: "publishing: " + err.Error()}
+			if errors.Is(err, errNoChanges) {
+				in.failedFrom = task.Implementing // pushing again would change nothing
+			}
+			e.apply(&t, task.Event{Kind: task.EvError}, in)
 			return
 		}
 		e.apply(&t, task.Event{Kind: task.EvPushed}, info{})
 	}()
 }
 
+// errNoChanges: no affected repo's branch has a commit over its base.
+var errNoChanges = errors.New("no changes")
+
 func (e *Engine) publish(ctx context.Context, t task.Task) (map[string]string, error) {
 	title := fmt.Sprintf("T%d: %s", t.ID, t.Title)
 	body := e.prBody(t)
 	urls := map[string]string{}
+	var unchanged []string
 	for _, k := range t.AffectedRepos {
 		repo, ok := e.d.Cfg.Repo(k)
 		if !ok {
@@ -812,6 +827,16 @@ func (e *Engine) publish(ctx context.Context, t task.Task) (map[string]string, e
 		wt := filepath.Join(e.d.WS.TaskDir(t.ID), k)
 		if err := e.d.WS.CommitAll(ctx, t.ID, k, title); err != nil {
 			return urls, fmt.Errorf("%s: commit: %w", k, err)
+		}
+		// A branch with no commits over its base would make an empty MR (GitLab)
+		// or a refused PR (GitHub): leave the repo out.
+		n, err := e.d.WS.Ahead(ctx, t.ID, k)
+		if err != nil {
+			return urls, fmt.Errorf("%s: %w", k, err)
+		}
+		if n == 0 {
+			unchanged = append(unchanged, k)
+			continue
 		}
 		if err := e.d.Pub.Push(ctx, wt, t.Branch); err != nil {
 			return urls, fmt.Errorf("%s: push: %w", k, err)
@@ -824,6 +849,12 @@ func (e *Engine) publish(ctx context.Context, t task.Task) (map[string]string, e
 			return urls, fmt.Errorf("%s: open: %w", k, err)
 		}
 		urls[k] = u
+	}
+	if len(unchanged) == len(t.AffectedRepos) {
+		return urls, fmt.Errorf("%w in %s: the implementation step changed no files. Send any message to run it again", errNoChanges, strings.Join(unchanged, ", "))
+	}
+	if len(unchanged) > 0 {
+		e.send(t.ThreadID, "No changes in "+strings.Join(unchanged, ", ")+", so no MR/PR there.")
 	}
 	return urls, nil
 }

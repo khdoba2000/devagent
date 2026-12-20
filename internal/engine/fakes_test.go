@@ -201,8 +201,9 @@ type fakeWS struct {
 	mu          sync.Mutex
 	root        string
 	calls       []string
-	checks      []bool // scripted Check results, in order; default pass
-	blockChecks bool   // Check waits for ctx cancellation
+	checks      []bool          // scripted Check results, in order; default pass
+	blockChecks bool            // Check waits for ctx cancellation
+	unchanged   map[string]bool // repo key → its branch has no commits over base
 	nChecked    int
 }
 
@@ -239,6 +240,14 @@ func (w *fakeWS) Check(ctx context.Context, id int64, keys []string) (bool, stri
 func (w *fakeWS) CommitAll(_ context.Context, id int64, key, msg string) error {
 	w.log("commit " + key)
 	return nil
+}
+func (w *fakeWS) Ahead(_ context.Context, id int64, key string) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.unchanged[key] {
+		return 0, nil
+	}
+	return 1, nil
 }
 func (w *fakeWS) Remove(_ context.Context, id int64) error {
 	w.log(fmt.Sprintf("remove T%d", id))
