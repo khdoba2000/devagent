@@ -51,6 +51,14 @@ func TestImplementingEditsOnlyAffectedRepos(t *testing.T) {
 				t.Errorf("%s must disallow %s", p, d)
 			}
 		}
+		for _, a := range []string{"Bash(cd:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(wc:*)", "Bash(sed -n:*)"} {
+			if !slices.Contains(got.Allowed, a) {
+				t.Errorf("%s must allow %s", p, a)
+			}
+		}
+		if slices.Contains(got.Allowed, "Bash(sed:*)") {
+			t.Errorf("%s must not allow in-place sed", p)
+		}
 		if slices.Contains(got.Disallowed, "Bash") {
 			t.Errorf("%s needs Bash", p)
 		}

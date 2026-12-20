@@ -19,6 +19,9 @@ var implBash = []string{
 	"Bash(go:*)", "Bash(make:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(fvm:*)", "Bash(dart:*)", "Bash(flutter:*)",
 	"Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git log:*)",
 	"Bash(git show:*)", "Bash(ls:*)", "Bash(cat:*)",
+	// The agent starts in the task dir and moves into a worktree with cd; read-only
+	// helpers let it pipe and peek. Each part of a compound command must match a rule.
+	"Bash(cd:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(wc:*)", "Bash(sed -n:*)",
 }
 
 var implDenied = []string{

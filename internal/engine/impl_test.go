@@ -62,6 +62,42 @@ func TestImplementToReview(t *testing.T) {
 	}
 }
 
+func TestNoChangesFailsWithoutPublishing(t *testing.T) {
+	h := newHarness(t, step{text: "Implemented."})
+	h.ws.unchanged = map[string]bool{"backend": true, "mobile": true}
+	atSpec(h, t)
+	h.e.OnMessage(ctx, 7, "approve")
+	h.e.Wait()
+	if len(h.p.pushed) != 0 || len(h.p.opened) != 0 {
+		t.Fatalf("pushed %v opened %v", h.p.pushed, h.p.opened)
+	}
+	got := h.task(t, 7)
+	if got.Phase != task.Failed || got.FailedFrom != task.Implementing {
+		t.Fatalf("retry must re-implement, not re-push: %+v", got)
+	}
+	if !h.n.said(7, "no changes") {
+		t.Fatal("owner not told why")
+	}
+}
+
+func TestUnchangedRepoGetsNoPR(t *testing.T) {
+	h := newHarness(t, step{text: "Implemented."})
+	h.ws.unchanged = map[string]bool{"mobile": true}
+	atSpec(h, t)
+	h.e.OnMessage(ctx, 7, "approve")
+	h.e.Wait()
+	if !reflect.DeepEqual(h.p.pushed, []string{"backend"}) || !reflect.DeepEqual(h.p.opened, []string{"backend"}) {
+		t.Fatalf("pushed %v opened %v", h.p.pushed, h.p.opened)
+	}
+	got := h.task(t, 7)
+	if got.Phase != task.Review || got.PRURLs["mobile"] != "" {
+		t.Fatalf("%+v", got)
+	}
+	if !h.n.said(7, "mobile") {
+		t.Fatal("owner not told mobile was skipped")
+	}
+}
+
 func TestChecksFailThenFixed(t *testing.T) {
 	h := newHarness(t, step{text: "Implemented."}, step{text: "Fixed lint."})
 	h.ws.checks = []bool{false, true}

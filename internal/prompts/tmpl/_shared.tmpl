@@ -11,3 +11,4 @@ Messages received while you were working:
 ```devagent
 {{.}}
 ```{{end}}
+{{define "shell"}}Shell: you start in {{.TaskDir}}. Run a repository's commands as `cd {{.TaskDir}}/<repo> && <command>`; do not use `git -C` or `make -C`. Allowed: go, make, npm, npx, fvm, dart, flutter, git status/diff/add/commit/log/show, and cd, ls, cat, head, tail, grep, wc, sed -n. Every part of a compound command must be on that list, so a refusal usually means one part was not: retry with a simpler command or use the Read/Grep tools instead, and do not conclude the shell is unavailable.{{end}}

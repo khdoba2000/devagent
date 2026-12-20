@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gitlab.com/barbertop/devagent/internal/config"
@@ -144,6 +145,20 @@ func (w *Workspace) CommitAll(ctx context.Context, id int64, key, msg string) er
 	}
 	_, err = w.run(ctx, wt, "git", "commit", "-q", "-m", msg)
 	return err
+}
+
+// Ahead counts the commits the repo's worktree branch has over origin/<base>.
+// 0 means the branch has nothing to publish.
+func (w *Workspace) Ahead(ctx context.Context, id int64, key string) (int, error) {
+	r, err := w.repo(key)
+	if err != nil {
+		return 0, err
+	}
+	out, err := w.run(ctx, filepath.Join(w.TaskDir(id), key), "git", "rev-list", "--count", "origin/"+r.Base+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
 }
 
 // Remove deletes the task's worktrees. Branches and the task's documents stay.
