@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -107,7 +108,7 @@ func (w *Workspace) Setup(ctx context.Context, id int64, key string) error {
 }
 
 // Check runs every check of each repo in keys, stopping a repo at its first failure.
-// The report shows the last 60 lines of each failing command's output.
+// The report shows the last 60 lines of each failing command's output, minus go test noise.
 func (w *Workspace) Check(ctx context.Context, id int64, keys []string) (bool, string) {
 	ok := true
 	var b strings.Builder
@@ -122,7 +123,7 @@ func (w *Workspace) Check(ctx context.Context, id int64, keys []string) (bool, s
 			out, err := w.ex.Run(ctx, filepath.Join(w.TaskDir(id), k), c[0], c[1:]...)
 			if err != nil {
 				ok = false
-				fmt.Fprintf(&b, "## %s: `%s` failed (%v)\n```\n%s\n```\n", k, strings.Join(c, " "), err, tail(string(out), 60))
+				fmt.Fprintf(&b, "## %s: `%s` failed (%v)\n```\n%s\n```\n", k, strings.Join(c, " "), err, failureOutput(string(out), 60))
 				break
 			}
 		}
@@ -174,6 +175,47 @@ func (w *Workspace) Remove(ctx context.Context, id int64) error {
 		}
 	}
 	return nil
+}
+
+var (
+	goTestStart = regexp.MustCompile(`^=== (RUN|CONT)\s+[^/\s]+$`) // a top-level test starts or resumes
+	goTestOK    = regexp.MustCompile(`^--- (PASS|SKIP): `)
+	goTestFail  = regexp.MustCompile(`^--- FAIL: `)
+	goNoise     = regexp.MustCompile(`^(=== |\s*--- (PASS|SKIP): |PASS$|ok\s|coverage: |\s+\S+\s+coverage: |\?\s+\S+\s+\[no test files\])`)
+)
+
+// failureOutput returns the last n lines of a failed command's output. go test -v
+// output is first stripped of the tests that passed or were skipped, with all they
+// logged, and of the packages that passed, so they don't push the failure out of
+// the window. Other output is only tailed.
+func failureOutput(s string, n int) string {
+	var kept, block []string // block: the lines of the top-level test being run
+	inTest := false
+	keep := func(ls []string) {
+		for _, l := range ls {
+			if !goNoise.MatchString(l) {
+				kept = append(kept, l)
+			}
+		}
+	}
+	for _, l := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		switch {
+		case goTestStart.MatchString(l):
+			keep(block) // a test that ended without a result (paused, or no -v)
+			block, inTest = nil, true
+		case goTestOK.MatchString(l):
+			block, inTest = nil, false
+		case goTestFail.MatchString(l):
+			keep(append(block, l))
+			block, inTest = nil, false
+		case inTest:
+			block = append(block, l)
+		default:
+			keep([]string{l})
+		}
+	}
+	keep(block) // the run stopped inside a test: a panic or a timeout
+	return tail(strings.Join(kept, "\n"), n)
 }
 
 func tail(s string, n int) string {

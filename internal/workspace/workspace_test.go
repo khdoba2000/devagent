@@ -180,3 +180,31 @@ func TestWriteClaudeMD(t *testing.T) {
 		}
 	}
 }
+
+func TestFailureOutputKeepsGoTestFailuresOverNoise(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("=== RUN   TestBroken\n    broken_test.go:12: want 2, got 3\n--- FAIL: TestBroken (0.00s)\nFAIL\ncoverage: 10.0% of statements\nFAIL\tgitlab.com/x/broken\t0.1s\n")
+	for i := 0; i < 80; i++ {
+		b.WriteString("=== RUN   TestSkipped\n    db_test.go:48: needs Postgres; skipped under -short\n--- SKIP: TestSkipped (0.00s)\n")
+		b.WriteString("=== RUN   TestOK\n    ok_test.go:5: log line\n--- PASS: TestOK (0.00s)\n")
+	}
+	b.WriteString("PASS\ncoverage: 0.0% of statements\nok  \tgitlab.com/x/fine (cached)\tcoverage: 0.0% of statements\n\tgitlab.com/x/notests\t\tcoverage: 0.0% of statements\nFAIL\nmake: *** [unit-tests] Error 1\n")
+	got := failureOutput(b.String(), 60)
+	for _, want := range []string{"--- FAIL: TestBroken", "want 2, got 3", "FAIL\tgitlab.com/x/broken", "make: *** [unit-tests] Error 1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	for _, noise := range []string{"SKIP", "skipped under", "PASS", "log line", "x/fine", "x/notests"} {
+		if strings.Contains(got, noise) {
+			t.Fatalf("noise %q kept in:\n%s", noise, got)
+		}
+	}
+}
+
+func TestFailureOutputLeavesOtherOutputAlone(t *testing.T) {
+	in := strings.Repeat("noise\n", 100) + "FAIL: TestX"
+	if got, want := failureOutput(in, 60), tail(in, 60); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
